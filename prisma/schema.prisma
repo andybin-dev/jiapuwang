@@ -1,0 +1,129 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  UNKNOWN
+}
+
+enum AliveStatus {
+  ALIVE
+  DECEASED
+  UNKNOWN
+}
+
+enum RelationType {
+  FATHER_OF
+  MOTHER_OF
+  SPOUSE_OF
+}
+
+enum ActionType {
+  CREATE
+  UPDATE
+  DELETE
+  LOGIN
+}
+
+enum TargetType {
+  MEMBER
+  RELATION
+  MATERIAL
+  AUTH
+}
+
+model AdminUser {
+  id                String          @id @default(cuid())
+  username          String          @unique
+  passwordHash      String
+  displayName       String?
+  role              UserRole        @default(ADMIN)
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  logs              OperationLog[]
+  uploadedMaterials MaterialAsset[]
+}
+
+model FamilyMember {
+  id                 String           @id @default(cuid())
+  fullName           String
+  gender             Gender           @default(UNKNOWN)
+  birthYearMonth     String?
+  address            String?
+  aliveStatus        AliveStatus      @default(UNKNOWN)
+  paternalGeneration Int?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  outgoingRelations  MemberRelation[] @relation("RelationFrom")
+  incomingRelations  MemberRelation[] @relation("RelationTo")
+  materialBindings   MaterialBinding[]
+
+  @@index([fullName])
+  @@index([birthYearMonth])
+  @@index([address])
+}
+
+model MemberRelation {
+  id           String       @id @default(cuid())
+  fromMemberId String
+  toMemberId   String
+  relationType RelationType
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  fromMember   FamilyMember @relation("RelationFrom", fields: [fromMemberId], references: [id], onDelete: Restrict)
+  toMember     FamilyMember @relation("RelationTo", fields: [toMemberId], references: [id], onDelete: Restrict)
+
+  @@unique([fromMemberId, toMemberId, relationType])
+  @@index([fromMemberId])
+  @@index([toMemberId])
+}
+
+model MaterialAsset {
+  id           String            @id @default(cuid())
+  fileName     String
+  fileType     String
+  fileSize     Int
+  storagePath  String
+  uploadedById String
+  createdAt    DateTime          @default(now())
+  uploadedBy   AdminUser         @relation(fields: [uploadedById], references: [id], onDelete: Restrict)
+  bindings     MaterialBinding[]
+}
+
+model MaterialBinding {
+  id         String        @id @default(cuid())
+  materialId String
+  memberId   String
+  note       String?
+  createdAt  DateTime      @default(now())
+  material   MaterialAsset @relation(fields: [materialId], references: [id], onDelete: Cascade)
+  member     FamilyMember  @relation(fields: [memberId], references: [id], onDelete: Restrict)
+
+  @@index([memberId])
+  @@index([materialId])
+}
+
+model OperationLog {
+  id              String    @id @default(cuid())
+  operatorAdminId String
+  actionType      ActionType
+  targetType      TargetType
+  targetId        String?
+  payloadSnapshot Json?
+  createdAt       DateTime  @default(now())
+  operator        AdminUser @relation(fields: [operatorAdminId], references: [id], onDelete: Restrict)
+
+  @@index([operatorAdminId])
+  @@index([targetType, targetId])
+}
