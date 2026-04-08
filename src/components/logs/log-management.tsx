@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 type LogItem = {
   id: string;
@@ -17,7 +17,9 @@ type LogItem = {
 };
 
 type Props = {
-  initialLogs: LogItem[];
+  initialLogs?: LogItem[];
+  initialTotal?: number;
+  initialPageSize?: number;
 };
 
 function actionLabel(value: LogItem["actionType"]) {
@@ -60,37 +62,93 @@ function summarizePayload(payload: unknown) {
   return `${text.slice(0, 80)}...`;
 }
 
-export function LogManagement({ initialLogs }: Props) {
+export function LogManagement({
+  initialLogs = [],
+  initialTotal = 0,
+  initialPageSize = 20,
+}: Props) {
+  const [keywordInput, setKeywordInput] = useState("");
   const [keyword, setKeyword] = useState("");
   const [actionType, setActionType] = useState<"ALL" | LogItem["actionType"]>("ALL");
   const [targetType, setTargetType] = useState<"ALL" | LogItem["targetType"]>("ALL");
+  const [logs, setLogs] = useState<LogItem[]>(initialLogs);
+  const [total, setTotal] = useState(initialTotal);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(initialPageSize);
+  const [loading, setLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState("");
 
-  const visibleLogs = useMemo(() => {
-    return initialLogs.filter((item) => {
-      if (actionType !== "ALL" && item.actionType !== actionType) {
-        return false;
+  const totalPages = useMemo(() => {
+    return Math.max(Math.ceil(total / pageSize), 1);
+  }, [pageSize, total]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    async function loadLogs() {
+      setLoading(true);
+      setErrorMessage("");
+
+      try {
+        const params = new URLSearchParams();
+        params.set("page", String(page));
+        params.set("pageSize", String(pageSize));
+
+        if (keyword) {
+          params.set("q", keyword);
+        }
+        if (actionType !== "ALL") {
+          params.set("actionType", actionType);
+        }
+        if (targetType !== "ALL") {
+          params.set("targetType", targetType);
+        }
+
+        const response = await fetch(`/api/logs?${params.toString()}`, {
+          method: "GET",
+          cache: "no-store",
+          signal: controller.signal,
+        });
+
+        const payload = await response.json();
+
+        if (!response.ok) {
+          throw new Error(payload?.message ?? "加载日志失败");
+        }
+
+        setLogs(payload.items ?? []);
+        setTotal(payload.total ?? 0);
+      } catch (error) {
+        if ((error as Error).name === "AbortError") {
+          return;
+        }
+        setErrorMessage(error instanceof Error ? error.message : "加载日志失败");
+        setLogs([]);
+        setTotal(0);
+      } finally {
+        setLoading(false);
       }
+    }
 
-      if (targetType !== "ALL" && item.targetType !== targetType) {
-        return false;
-      }
+    loadLogs();
 
-      const keywordValue = keyword.trim().toLowerCase();
+    return () => {
+      controller.abort();
+    };
+  }, [actionType, keyword, page, pageSize, targetType]);
 
-      if (!keywordValue) {
-        return true;
-      }
+  function handleApplySearch() {
+    setPage(1);
+    setKeyword(keywordInput.trim());
+  }
 
-      const operatorName = item.operator.displayName ?? item.operator.username;
-      const snapshot = summarizePayload(item.payloadSnapshot);
-
-      return (
-        operatorName.toLowerCase().includes(keywordValue) ||
-        (item.targetId ?? "").toLowerCase().includes(keywordValue) ||
-        snapshot.toLowerCase().includes(keywordValue)
-      );
-    });
-  }, [actionType, initialLogs, keyword, targetType]);
+  function handleResetFilters() {
+    setKeywordInput("");
+    setKeyword("");
+    setActionType("ALL");
+    setTargetType("ALL");
+    setPage(1);
+  }
 
   return (
     <section className="rounded-[32px] border border-[color:var(--border)] bg-[color:var(--surface)] p-6 shadow-[0_18px_70px_rgba(92,47,18,0.05)]">
@@ -104,15 +162,23 @@ export function LogManagement({ initialLogs }: Props) {
 
       <div className="mt-6 grid gap-4 rounded-3xl border border-[color:var(--border)] bg-white p-4 lg:grid-cols-[1fr_180px_180px]">
         <input
-          value={keyword}
-          onChange={(event) => setKeyword(event.target.value)}
+          value={keywordInput}
+          onChange={(event) => setKeywordInput(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              handleApplySearch();
+            }
+          }}
           placeholder="按操作人、目标ID或快照搜索"
           className="rounded-2xl border border-[color:var(--border)] px-4 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
         />
 
         <select
           value={actionType}
-          onChange={(event) => setActionType(event.target.value as "ALL" | LogItem["actionType"])}
+          onChange={(event) => {
+            setActionType(event.target.value as "ALL" | LogItem["actionType"]);
+            setPage(1);
+          }}
           className="rounded-2xl border border-[color:var(--border)] px-3 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
         >
           <option value="ALL">全部操作</option>
@@ -124,7 +190,10 @@ export function LogManagement({ initialLogs }: Props) {
 
         <select
           value={targetType}
-          onChange={(event) => setTargetType(event.target.value as "ALL" | LogItem["targetType"])}
+          onChange={(event) => {
+            setTargetType(event.target.value as "ALL" | LogItem["targetType"]);
+            setPage(1);
+          }}
           className="rounded-2xl border border-[color:var(--border)] px-3 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
         >
           <option value="ALL">全部目标</option>
@@ -133,6 +202,40 @@ export function LogManagement({ initialLogs }: Props) {
           <option value="MATERIAL">资料</option>
           <option value="AUTH">认证</option>
         </select>
+
+        <div className="lg:col-span-3 flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={handleApplySearch}
+            className="rounded-full bg-[color:var(--accent)] px-5 py-2 text-sm text-white transition hover:brightness-105"
+          >
+            搜索
+          </button>
+          <button
+            type="button"
+            onClick={handleResetFilters}
+            className="rounded-full border border-[color:var(--border)] px-5 py-2 text-sm text-[color:var(--muted)] transition hover:border-[color:var(--accent)] hover:text-[color:var(--accent)]"
+          >
+            重置筛选
+          </button>
+          <span className="text-sm text-[color:var(--muted)]">共 {total} 条</span>
+          <span className="text-sm text-[color:var(--muted)]">当前第 {page} / {totalPages} 页</span>
+          <label className="ml-auto flex items-center gap-2 text-sm text-[color:var(--muted)]">
+            每页
+            <select
+              value={pageSize}
+              onChange={(event) => {
+                setPageSize(Number(event.target.value));
+                setPage(1);
+              }}
+              className="rounded-xl border border-[color:var(--border)] px-2 py-1 outline-none focus:border-[color:var(--accent)]"
+            >
+              <option value={20}>20</option>
+              <option value={50}>50</option>
+              <option value={100}>100</option>
+            </select>
+          </label>
+        </div>
       </div>
 
       <div className="mt-4 overflow-hidden rounded-[28px] border border-[color:var(--border)] bg-white">
@@ -148,14 +251,26 @@ export function LogManagement({ initialLogs }: Props) {
             </tr>
           </thead>
           <tbody className="divide-y divide-[color:var(--border)]">
-            {visibleLogs.length === 0 ? (
+            {loading ? (
+              <tr>
+                <td colSpan={6} className="px-5 py-10 text-center text-[color:var(--muted)]">
+                  日志加载中...
+                </td>
+              </tr>
+            ) : errorMessage ? (
+              <tr>
+                <td colSpan={6} className="px-5 py-10 text-center text-red-500">
+                  {errorMessage}
+                </td>
+              </tr>
+            ) : logs.length === 0 ? (
               <tr>
                 <td colSpan={6} className="px-5 py-10 text-center text-[color:var(--muted)]">
                   当前没有匹配日志。
                 </td>
               </tr>
             ) : (
-              visibleLogs.map((item) => (
+              logs.map((item) => (
                 <tr key={item.id} className="transition hover:bg-[color:var(--surface)]/60">
                   <td className="px-4 py-3">{formatDate(item.createdAt)}</td>
                   <td className="px-4 py-3">{item.operator.displayName ?? item.operator.username}</td>
@@ -168,6 +283,25 @@ export function LogManagement({ initialLogs }: Props) {
             )}
           </tbody>
         </table>
+      </div>
+
+      <div className="mt-4 flex items-center justify-end gap-3">
+        <button
+          type="button"
+          onClick={() => setPage((current) => Math.max(current - 1, 1))}
+          disabled={page <= 1 || loading}
+          className="rounded-full border border-[color:var(--border)] px-4 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          上一页
+        </button>
+        <button
+          type="button"
+          onClick={() => setPage((current) => Math.min(current + 1, totalPages))}
+          disabled={page >= totalPages || loading}
+          className="rounded-full border border-[color:var(--border)] px-4 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          下一页
+        </button>
       </div>
     </section>
   );
