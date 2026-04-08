@@ -23,6 +23,11 @@ enum AliveStatus {
   UNKNOWN
 }
 
+enum CalendarType {
+  SOLAR
+  LUNAR
+}
+
 enum RelationType {
   FATHER_OF
   MOTHER_OF
@@ -60,6 +65,10 @@ model FamilyMember {
   fullName           String
   gender             Gender           @default(UNKNOWN)
   birthYearMonth     String?
+  birthCalendar      CalendarType     @default(SOLAR)
+  deathYearMonth     String?
+  deathCalendar      CalendarType?
+  remark             String?
   address            String?
   aliveStatus        AliveStatus      @default(UNKNOWN)
   paternalGeneration Int?

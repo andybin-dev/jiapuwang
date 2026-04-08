@@ -64,6 +64,9 @@ export async function DELETE(request: NextRequest, context: Context) {
   }
 
   const { id } = await context.params;
+  const forceFlag = request.nextUrl.searchParams.get("force")?.toLowerCase();
+  const forceFromHeader = request.headers.get("x-force-delete")?.toLowerCase();
+  const forceDelete = forceFlag === "true" || forceFlag === "1" || forceFromHeader === "true" || forceFromHeader === "1";
   const existing = await prisma.familyMember.findUnique({ where: { id } });
 
   if (!existing) {
@@ -81,18 +84,59 @@ export async function DELETE(request: NextRequest, context: Context) {
     }),
   ]);
 
-  if (relationCount > 0 || bindingCount > 0) {
+  const hasAssociations = relationCount > 0 || bindingCount > 0;
+
+  if (hasAssociations && !forceDelete) {
     return NextResponse.json(
       {
         message: "该成员已有关联关系或资料，无法直接删除。",
         relationCount,
         bindingCount,
+        canForceDelete: true,
       },
       { status: 409 }
     );
   }
 
-  await prisma.familyMember.delete({ where: { id } });
+  try {
+    if (hasAssociations && forceDelete) {
+      await prisma.$transaction(async (tx) => {
+        await tx.memberRelation.deleteMany({
+          where: {
+            OR: [{ fromMemberId: id }, { toMemberId: id }],
+          },
+        });
+
+        await tx.materialBinding.deleteMany({
+          where: { memberId: id },
+        });
+
+        await tx.familyMember.delete({ where: { id } });
+      });
+    } else {
+      await prisma.familyMember.delete({ where: { id } });
+    }
+  } catch {
+    const [remainingRelationCount, remainingBindingCount] = await Promise.all([
+      prisma.memberRelation.count({
+        where: {
+          OR: [{ fromMemberId: id }, { toMemberId: id }],
+        },
+      }),
+      prisma.materialBinding.count({
+        where: { memberId: id },
+      }),
+    ]);
+
+    return NextResponse.json(
+      {
+        message: "删除失败：成员仍存在关联关系或资料绑定。",
+        relationCount: remainingRelationCount,
+        bindingCount: remainingBindingCount,
+      },
+      { status: 409 }
+    );
+  }
 
   await logAdminAction({
     operatorAdminId: session.adminId,
@@ -101,6 +145,9 @@ export async function DELETE(request: NextRequest, context: Context) {
     targetId: id,
     payloadSnapshot: {
       fullName: existing.fullName,
+      mode: hasAssociations ? "force" : "normal",
+      relationCount,
+      bindingCount,
     },
   });
 

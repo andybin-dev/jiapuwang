@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-const YEAR_MONTH_REGEX = /^\d{4}-(0[1-9]|1[0-2])$/;
+const YEAR_MONTH_REGEX = /^\d{4}-(\d{1,2})$/;
 
 function emptyToNull(value: string | null | undefined) {
   if (value == null) {
@@ -14,15 +14,54 @@ function emptyToNull(value: string | null | undefined) {
 const optionalYearMonthSchema = z
   .string()
   .trim()
-  .transform((value) => emptyToNull(value))
+  .transform((value) => {
+    const normalized = emptyToNull(value);
+
+    if (normalized === null) {
+      return null;
+    }
+
+    const match = normalized.match(YEAR_MONTH_REGEX);
+    if (!match) {
+      return normalized;
+    }
+
+    const [year, monthRaw] = normalized.split("-");
+    const monthNumber = Number(monthRaw);
+
+    if (!Number.isInteger(monthNumber) || monthNumber < 1 || monthNumber > 12) {
+      return normalized;
+    }
+
+    return `${year}-${String(monthNumber).padStart(2, "0")}`;
+  })
   .nullable()
-  .refine((value) => value === null || YEAR_MONTH_REGEX.test(value), {
+  .refine((value) => {
+    if (value === null) {
+      return true;
+    }
+
+    const match = value.match(YEAR_MONTH_REGEX);
+    if (!match) {
+      return false;
+    }
+
+    const monthNumber = Number(match[1]);
+    return Number.isInteger(monthNumber) && monthNumber >= 1 && monthNumber <= 12;
+  }, {
     message: "出生年月格式应为 YYYY-MM",
   });
 
 const optionalAddressSchema = z
   .string()
   .trim()
+  .transform((value) => emptyToNull(value))
+  .nullable();
+
+const optionalRemarkSchema = z
+  .string()
+  .trim()
+  .max(500, "备注长度不能超过 500 个字符")
   .transform((value) => emptyToNull(value))
   .nullable();
 
@@ -42,7 +81,17 @@ const optionalGenerationSchema = z
     }
 
     const parsed = Number(value);
-    return Number.isNaN(parsed) ? Number.NaN : parsed;
+
+    if (Number.isNaN(parsed)) {
+      return Number.NaN;
+    }
+
+    if (parsed <= 0) {
+      // Backward compatibility for historical data where 0 represented unknown generation.
+      return null;
+    }
+
+    return parsed;
   })
   .refine((value) => value === null || (Number.isInteger(value) && value >= 1 && value <= 99), {
     message: "父系代际应为 1-99 的整数",
@@ -52,9 +101,29 @@ export const createMemberSchema = z.object({
   fullName: z.string().trim().min(1, "姓名不能为空").max(40, "姓名长度不能超过 40 个字符"),
   gender: z.enum(["MALE", "FEMALE", "UNKNOWN"]).default("UNKNOWN"),
   birthYearMonth: optionalYearMonthSchema.default(null),
+  birthCalendar: z.enum(["SOLAR", "LUNAR"]).default("SOLAR"),
+  deathYearMonth: optionalYearMonthSchema.default(null),
+  deathCalendar: z.enum(["SOLAR", "LUNAR"]).nullable().default(null),
+  remark: optionalRemarkSchema.default(null),
   address: optionalAddressSchema.default(null),
   aliveStatus: z.enum(["ALIVE", "DECEASED", "UNKNOWN"]).default("UNKNOWN"),
   paternalGeneration: optionalGenerationSchema.default(null),
+}).superRefine((value, context) => {
+  if (value.deathYearMonth !== null && value.deathCalendar === null) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["deathCalendar"],
+      message: "填写去世时间时请选择公历或农历",
+    });
+  }
+
+  if (value.deathYearMonth === null && value.deathCalendar !== null) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["deathYearMonth"],
+      message: "已选择去世历法，请填写去世时间",
+    });
+  }
 });
 
 export const updateMemberSchema = createMemberSchema.partial().refine(
@@ -62,6 +131,10 @@ export const updateMemberSchema = createMemberSchema.partial().refine(
     value.fullName !== undefined ||
     value.gender !== undefined ||
     value.birthYearMonth !== undefined ||
+    value.birthCalendar !== undefined ||
+    value.deathYearMonth !== undefined ||
+    value.deathCalendar !== undefined ||
+    value.remark !== undefined ||
     value.address !== undefined ||
     value.aliveStatus !== undefined ||
     value.paternalGeneration !== undefined,

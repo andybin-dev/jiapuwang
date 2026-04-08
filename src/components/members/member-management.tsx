@@ -7,6 +7,10 @@ type MemberItem = {
   fullName: string;
   gender: "MALE" | "FEMALE" | "UNKNOWN";
   birthYearMonth: string | null;
+  birthCalendar: "SOLAR" | "LUNAR";
+  deathYearMonth: string | null;
+  deathCalendar: "SOLAR" | "LUNAR" | null;
+  remark: string | null;
   address: string | null;
   aliveStatus: "ALIVE" | "DECEASED" | "UNKNOWN";
   paternalGeneration: number | null;
@@ -20,6 +24,10 @@ type FormState = {
   fullName: string;
   gender: MemberItem["gender"];
   birthYearMonth: string;
+  birthCalendar: MemberItem["birthCalendar"];
+  deathYearMonth: string;
+  deathCalendar: "" | NonNullable<MemberItem["deathCalendar"]>;
+  remark: string;
   address: string;
   aliveStatus: MemberItem["aliveStatus"];
   paternalGeneration: string;
@@ -29,6 +37,10 @@ const emptyFormState: FormState = {
   fullName: "",
   gender: "UNKNOWN",
   birthYearMonth: "",
+  birthCalendar: "SOLAR",
+  deathYearMonth: "",
+  deathCalendar: "",
+  remark: "",
   address: "",
   aliveStatus: "UNKNOWN",
   paternalGeneration: "",
@@ -39,6 +51,10 @@ function mapMemberToFormState(member: MemberItem): FormState {
     fullName: member.fullName,
     gender: member.gender,
     birthYearMonth: member.birthYearMonth ?? "",
+    birthCalendar: member.birthCalendar,
+    deathYearMonth: member.deathYearMonth ?? "",
+    deathCalendar: member.deathCalendar ?? "",
+    remark: member.remark ?? "",
     address: member.address ?? "",
     aliveStatus: member.aliveStatus,
     paternalGeneration: member.paternalGeneration == null ? "" : String(member.paternalGeneration),
@@ -55,6 +71,20 @@ function aliveStatusLabel(status: MemberItem["aliveStatus"]) {
   if (status === "ALIVE") return "在世";
   if (status === "DECEASED") return "已故";
   return "未知";
+}
+
+function calendarLabel(calendar: "SOLAR" | "LUNAR" | null) {
+  if (calendar === "LUNAR") return "农历";
+  if (calendar === "SOLAR") return "公历";
+  return "未设置";
+}
+
+function formatYearMonthWithCalendar(yearMonth: string | null, calendar: "SOLAR" | "LUNAR" | null) {
+  if (!yearMonth) {
+    return "未填写";
+  }
+
+  return `${yearMonth}（${calendarLabel(calendar)}）`;
 }
 
 export function MemberManagement({ initialMembers }: Props) {
@@ -101,6 +131,10 @@ export function MemberManagement({ initialMembers }: Props) {
         fullName: formState.fullName,
         gender: formState.gender,
         birthYearMonth: formState.birthYearMonth,
+        birthCalendar: formState.birthCalendar,
+        deathYearMonth: formState.deathYearMonth,
+        deathCalendar: formState.deathCalendar || null,
+        remark: formState.remark,
         address: formState.address,
         aliveStatus: formState.aliveStatus,
         paternalGeneration: formState.paternalGeneration,
@@ -118,10 +152,18 @@ export function MemberManagement({ initialMembers }: Props) {
       const data = (await response.json().catch(() => null)) as {
         item?: MemberItem;
         message?: string;
+        errors?: {
+          fieldErrors?: Record<string, string[] | undefined>;
+          formErrors?: string[];
+        };
       } | null;
 
       if (!response.ok || !data?.item) {
-        setFeedback(data?.message ?? "提交失败，请检查输入后重试。");
+        const firstFieldError = data?.errors?.fieldErrors
+          ? Object.values(data.errors.fieldErrors).find((value) => Array.isArray(value) && value.length > 0)?.[0]
+          : null;
+        const firstFormError = data?.errors?.formErrors?.[0] ?? null;
+        setFeedback(firstFieldError ?? firstFormError ?? data?.message ?? "提交失败，请检查输入后重试。");
         return;
       }
 
@@ -147,14 +189,45 @@ export function MemberManagement({ initialMembers }: Props) {
     setFeedback(null);
 
     startTransition(async () => {
-      const response = await fetch(`/api/members/${member.id}`, {
+      let response = await fetch(`/api/members/${member.id}`, {
         method: "DELETE",
       });
 
-      const data = (await response.json().catch(() => null)) as { message?: string } | null;
+      let data = (await response.json().catch(() => null)) as
+        | {
+            message?: string;
+            relationCount?: number;
+            bindingCount?: number;
+            canForceDelete?: boolean;
+          }
+        | null;
+
+      if (response.status === 409 && data?.canForceDelete) {
+        const relationCount = data.relationCount ?? 0;
+        const bindingCount = data.bindingCount ?? 0;
+        const forceConfirmed = window.confirm(
+          `${data.message ?? "该成员存在关联数据。"}\n\n` +
+            `关联关系：${relationCount} 条\n关联资料：${bindingCount} 条\n\n` +
+            "是否执行强制删除？\n强制删除会清理该成员的所有关系和资料绑定记录。"
+        );
+
+        if (!forceConfirmed) {
+          setFeedback("已取消强制删除。请先清理关联关系或资料后再删除。");
+          return;
+        }
+
+        response = await fetch(`/api/members/${member.id}?force=true`, {
+          method: "DELETE",
+          headers: {
+            "x-force-delete": "1",
+          },
+        });
+
+        data = (await response.json().catch(() => null)) as { message?: string } | null;
+      }
 
       if (!response.ok) {
-        setFeedback(data?.message ?? "删除失败，该成员可能存在关联数据。");
+        setFeedback(data?.message ?? "删除失败，请稍后重试。");
         return;
       }
 
@@ -164,7 +237,7 @@ export function MemberManagement({ initialMembers }: Props) {
         resetForm();
       }
 
-      setFeedback("成员已删除。");
+      setFeedback("成员已删除。若存在关联关系或资料绑定，已一并清理。");
     });
   }
 
@@ -175,7 +248,7 @@ export function MemberManagement({ initialMembers }: Props) {
           <p className="text-xs tracking-[0.24em] text-[color:var(--muted)]">成员管理</p>
           <h3 className="mt-2 font-[family-name:var(--font-serif)] text-3xl">成员新增、编辑与删除</h3>
           <p className="mt-3 text-sm leading-7 text-[color:var(--muted)]">
-            当前阶段已接入 M2 核心链路：成员新增、编辑、删除，并保留删除关联保护。
+            支持成员新增、编辑、删除，并可维护出生/去世时间（公历/农历）与备注信息。
           </p>
         </div>
       </div>
@@ -202,16 +275,18 @@ export function MemberManagement({ initialMembers }: Props) {
                 <tr>
                   <th className="px-4 py-3 font-medium">姓名</th>
                   <th className="px-4 py-3 font-medium">性别</th>
-                  <th className="px-4 py-3 font-medium">出生年月</th>
+                  <th className="px-4 py-3 font-medium">出生时间</th>
+                  <th className="px-4 py-3 font-medium">去世时间</th>
                   <th className="px-4 py-3 font-medium">父系代际</th>
                   <th className="px-4 py-3 font-medium">状态</th>
+                  <th className="px-4 py-3 font-medium">备注</th>
                   <th className="px-4 py-3 font-medium">操作</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[color:var(--border)]">
                 {visibleMembers.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-5 py-10 text-center text-[color:var(--muted)]">
+                    <td colSpan={8} className="px-5 py-10 text-center text-[color:var(--muted)]">
                       没有匹配成员。
                     </td>
                   </tr>
@@ -220,9 +295,17 @@ export function MemberManagement({ initialMembers }: Props) {
                     <tr key={member.id} className="transition hover:bg-[color:var(--surface)]/70">
                       <td className="px-4 py-3 font-medium">{member.fullName}</td>
                       <td className="px-4 py-3 text-[color:var(--muted)]">{genderLabel(member.gender)}</td>
-                      <td className="px-4 py-3 text-[color:var(--muted)]">{member.birthYearMonth ?? "未填写"}</td>
+                      <td className="px-4 py-3 text-[color:var(--muted)]">
+                        {formatYearMonthWithCalendar(member.birthYearMonth, member.birthCalendar)}
+                      </td>
+                      <td className="px-4 py-3 text-[color:var(--muted)]">
+                        {formatYearMonthWithCalendar(member.deathYearMonth, member.deathCalendar)}
+                      </td>
                       <td className="px-4 py-3 text-[color:var(--muted)]">{member.paternalGeneration ?? "未填写"}</td>
                       <td className="px-4 py-3 text-[color:var(--muted)]">{aliveStatusLabel(member.aliveStatus)}</td>
+                      <td className="max-w-[240px] truncate px-4 py-3 text-[color:var(--muted)]">
+                        {member.remark ?? "-"}
+                      </td>
                       <td className="px-4 py-3">
                         <div className="flex gap-2">
                           <button
@@ -304,17 +387,68 @@ export function MemberManagement({ initialMembers }: Props) {
               </label>
             </div>
 
-            <label className="block text-sm text-[color:var(--muted)]">
-              出生年月（YYYY-MM）
-              <input
-                value={formState.birthYearMonth}
-                onChange={(event) =>
-                  setFormState((prev) => ({ ...prev, birthYearMonth: event.target.value }))
-                }
-                placeholder="例如 1988-06"
-                className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-4 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
-              />
-            </label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block text-sm text-[color:var(--muted)]">
+                出生时间（YYYY-MM）
+                <input
+                  type="month"
+                  value={formState.birthYearMonth}
+                  onChange={(event) =>
+                    setFormState((prev) => ({ ...prev, birthYearMonth: event.target.value }))
+                  }
+                  className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-4 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
+                />
+              </label>
+
+              <label className="block text-sm text-[color:var(--muted)]">
+                出生历法
+                <select
+                  value={formState.birthCalendar}
+                  onChange={(event) =>
+                    setFormState((prev) => ({
+                      ...prev,
+                      birthCalendar: event.target.value as MemberItem["birthCalendar"],
+                    }))
+                  }
+                  className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-3 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
+                >
+                  <option value="SOLAR">公历</option>
+                  <option value="LUNAR">农历</option>
+                </select>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block text-sm text-[color:var(--muted)]">
+                去世时间（YYYY-MM）
+                <input
+                  type="month"
+                  value={formState.deathYearMonth}
+                  onChange={(event) =>
+                    setFormState((prev) => ({ ...prev, deathYearMonth: event.target.value }))
+                  }
+                  className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-4 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
+                />
+              </label>
+
+              <label className="block text-sm text-[color:var(--muted)]">
+                去世历法
+                <select
+                  value={formState.deathCalendar}
+                  onChange={(event) =>
+                    setFormState((prev) => ({
+                      ...prev,
+                      deathCalendar: event.target.value as FormState["deathCalendar"],
+                    }))
+                  }
+                  className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-3 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
+                >
+                  <option value="">未设置</option>
+                  <option value="SOLAR">公历</option>
+                  <option value="LUNAR">农历</option>
+                </select>
+              </label>
+            </div>
 
             <label className="block text-sm text-[color:var(--muted)]">
               地址
@@ -326,8 +460,23 @@ export function MemberManagement({ initialMembers }: Props) {
             </label>
 
             <label className="block text-sm text-[color:var(--muted)]">
+              备注
+              <textarea
+                value={formState.remark}
+                onChange={(event) => setFormState((prev) => ({ ...prev, remark: event.target.value }))}
+                rows={3}
+                maxLength={500}
+                placeholder="可填写人物生平、字号、别名等补充信息"
+                className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-4 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
+              />
+            </label>
+
+            <label className="block text-sm text-[color:var(--muted)]">
               父系代际
               <input
+                type="number"
+                min={1}
+                max={99}
                 value={formState.paternalGeneration}
                 onChange={(event) =>
                   setFormState((prev) => ({ ...prev, paternalGeneration: event.target.value }))

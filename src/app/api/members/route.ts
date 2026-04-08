@@ -24,6 +24,8 @@ export async function GET(request: NextRequest) {
           { fullName: { contains: keyword } },
           { address: { contains: keyword } },
           { birthYearMonth: { contains: keyword } },
+          { deathYearMonth: { contains: keyword } },
+          { remark: { contains: keyword } },
         ],
       }
     : undefined;
