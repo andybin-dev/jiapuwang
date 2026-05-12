@@ -97,7 +97,7 @@ const optionalGenerationSchema = z
     message: "父系代际应为 1-99 的整数",
   });
 
-export const createMemberSchema = z.object({
+const memberBaseSchema = z.object({
   fullName: z.string().trim().min(1, "姓名不能为空").max(40, "姓名长度不能超过 40 个字符"),
   gender: z.enum(["MALE", "FEMALE", "UNKNOWN"]).default("UNKNOWN"),
   birthYearMonth: optionalYearMonthSchema.default(null),
@@ -108,7 +108,9 @@ export const createMemberSchema = z.object({
   address: optionalAddressSchema.default(null),
   aliveStatus: z.enum(["ALIVE", "DECEASED", "UNKNOWN"]).default("UNKNOWN"),
   paternalGeneration: optionalGenerationSchema.default(null),
-}).superRefine((value, context) => {
+});
+
+export const createMemberSchema = memberBaseSchema.superRefine((value, context) => {
   if (value.deathYearMonth !== null && value.deathCalendar === null) {
     context.addIssue({
       code: z.ZodIssueCode.custom,
@@ -126,22 +128,48 @@ export const createMemberSchema = z.object({
   }
 });
 
-export const updateMemberSchema = createMemberSchema.partial().refine(
-  (value) =>
-    value.fullName !== undefined ||
-    value.gender !== undefined ||
-    value.birthYearMonth !== undefined ||
-    value.birthCalendar !== undefined ||
-    value.deathYearMonth !== undefined ||
-    value.deathCalendar !== undefined ||
-    value.remark !== undefined ||
-    value.address !== undefined ||
-    value.aliveStatus !== undefined ||
-    value.paternalGeneration !== undefined,
-  {
-    message: "至少提供一个可更新字段",
-  }
-);
+export const updateMemberSchema = memberBaseSchema
+  .partial()
+  .refine(
+    (value) =>
+      value.fullName !== undefined ||
+      value.gender !== undefined ||
+      value.birthYearMonth !== undefined ||
+      value.birthCalendar !== undefined ||
+      value.deathYearMonth !== undefined ||
+      value.deathCalendar !== undefined ||
+      value.remark !== undefined ||
+      value.address !== undefined ||
+      value.aliveStatus !== undefined ||
+      value.paternalGeneration !== undefined,
+    {
+      message: "至少提供一个可更新字段",
+    }
+  )
+  .superRefine((value, context) => {
+    const hasDeathYearMonth = value.deathYearMonth !== undefined;
+    const hasDeathCalendar = value.deathCalendar !== undefined;
+
+    if (!hasDeathYearMonth && !hasDeathCalendar) {
+      return;
+    }
+
+    if (value.deathYearMonth !== null && value.deathCalendar === null) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["deathCalendar"],
+        message: "填写去世时间时请选择公历或农历",
+      });
+    }
+
+    if (value.deathYearMonth === null && value.deathCalendar !== null) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["deathYearMonth"],
+        message: "已选择去世历法，请填写去世时间",
+      });
+    }
+  });
 
 export type CreateMemberInput = z.infer<typeof createMemberSchema>;
 export type UpdateMemberInput = z.infer<typeof updateMemberSchema>;

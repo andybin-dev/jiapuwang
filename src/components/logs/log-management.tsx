@@ -151,10 +151,10 @@ export function LogManagement({
   }
 
   return (
-    <section className="rounded-[32px] border border-[color:var(--border)] bg-[color:var(--surface)] p-6 shadow-[0_18px_70px_rgba(92,47,18,0.05)]">
+    <section className="rounded-[24px] border border-[color:var(--border)] bg-[color:var(--surface)] p-4 shadow-[0_18px_70px_rgba(92,47,18,0.05)] sm:rounded-[28px] sm:p-5 lg:rounded-[32px] lg:p-6">
       <div className="flex flex-col gap-3 border-b border-[color:var(--border)] pb-6">
         <p className="text-xs tracking-[0.24em] text-[color:var(--muted)]">操作日志</p>
-        <h3 className="font-[family-name:var(--font-serif)] text-3xl">管理员关键操作记录</h3>
+        <h3 className="mobile-title font-[family-name:var(--font-serif)] text-3xl">管理员关键操作记录</h3>
         <p className="max-w-3xl text-sm leading-7 text-[color:var(--muted)]">
           当前页面支持按操作类型、目标类型和关键词筛选日志，便于追踪数据变更来源。
         </p>
@@ -220,7 +220,7 @@ export function LogManagement({
           </button>
           <span className="text-sm text-[color:var(--muted)]">共 {total} 条</span>
           <span className="text-sm text-[color:var(--muted)]">当前第 {page} / {totalPages} 页</span>
-          <label className="ml-auto flex items-center gap-2 text-sm text-[color:var(--muted)]">
+          <label className="flex items-center gap-2 text-sm text-[color:var(--muted)] sm:ml-auto">
             每页
             <select
               value={pageSize}
@@ -238,8 +238,36 @@ export function LogManagement({
         </div>
       </div>
 
-      <div className="mt-4 overflow-hidden rounded-[28px] border border-[color:var(--border)] bg-white">
-        <table className="min-w-full divide-y divide-[color:var(--border)] text-left text-sm">
+      <div className="mt-4 space-y-3 md:hidden">
+        {loading ? (
+          <div className="rounded-2xl border border-[color:var(--border)] bg-white px-4 py-8 text-center text-sm text-[color:var(--muted)]">
+            日志加载中...
+          </div>
+        ) : errorMessage ? (
+          <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-8 text-center text-sm text-red-500">
+            {errorMessage}
+          </div>
+        ) : logs.length === 0 ? (
+          <div className="rounded-2xl border border-[color:var(--border)] bg-white px-4 py-8 text-center text-sm text-[color:var(--muted)]">
+            当前没有匹配日志。
+          </div>
+        ) : (
+          logs.map((item) => (
+            <article key={item.id} className="rounded-2xl border border-[color:var(--border)] bg-white p-4">
+              <div className="flex items-start justify-between gap-2">
+                <p className="text-sm font-semibold">{actionLabel(item.actionType)} · {targetLabel(item.targetType)}</p>
+                <span className="text-xs text-[color:var(--muted)]">{formatDate(item.createdAt)}</span>
+              </div>
+              <p className="mt-2 text-sm text-[color:var(--muted)]">操作人：{item.operator.displayName ?? item.operator.username}</p>
+              <p className="mt-1 text-sm text-[color:var(--muted)]">目标ID：{item.targetId ?? "-"}</p>
+              <p className="mt-1 text-xs text-[color:var(--muted)]">快照：{summarizePayload(item.payloadSnapshot)}</p>
+            </article>
+          ))
+        )}
+      </div>
+
+      <div className="table-scroll mt-4 hidden rounded-[28px] border border-[color:var(--border)] bg-white md:block">
+        <table className="divide-y divide-[color:var(--border)] text-left text-sm">
           <thead className="bg-[color:var(--surface)] text-[color:var(--muted)]">
             <tr>
               <th className="px-4 py-3 font-medium">时间</th>

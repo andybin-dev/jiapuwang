@@ -118,16 +118,94 @@ export function RelationManagement({ members, initialRelations }: Props) {
   }
 
   return (
-    <section className="rounded-[32px] border border-[color:var(--border)] bg-[color:var(--surface)] p-6 shadow-[0_18px_70px_rgba(92,47,18,0.05)]">
+    <section className="rounded-[24px] border border-[color:var(--border)] bg-[color:var(--surface)] p-4 shadow-[0_18px_70px_rgba(92,47,18,0.05)] sm:rounded-[28px] sm:p-5 lg:rounded-[32px] lg:p-6">
       <div className="flex flex-col gap-3 border-b border-[color:var(--border)] pb-6">
         <p className="text-xs tracking-[0.24em] text-[color:var(--muted)]">关系管理</p>
-        <h3 className="font-[family-name:var(--font-serif)] text-3xl">父子、母子与配偶关系维护</h3>
+        <h3 className="mobile-title font-[family-name:var(--font-serif)] text-3xl">父子、母子与配偶关系维护</h3>
         <p className="max-w-3xl text-sm leading-7 text-[color:var(--muted)]">
           当前已支持关系新增与删除，并包含父母唯一性校验、配偶去重和祖先闭环保护。
         </p>
       </div>
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-[0.95fr_1.05fr]">
+      <div className="mt-6 space-y-6">
+        <div className="space-y-4">
+          <div className="rounded-3xl border border-[color:var(--border)] bg-white p-4">
+            <label className="text-sm text-[color:var(--muted)]" htmlFor="relation-search">
+              搜索关系
+            </label>
+            <input
+              id="relation-search"
+              value={keyword}
+              onChange={(event) => setKeyword(event.target.value)}
+              placeholder="按成员姓名搜索"
+              className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-4 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
+            />
+          </div>
+
+          <div className="space-y-3 md:hidden">
+            {visibleRelations.length === 0 ? (
+              <div className="rounded-2xl border border-[color:var(--border)] bg-white px-4 py-8 text-center text-sm text-[color:var(--muted)]">
+                当前没有匹配关系。
+              </div>
+            ) : (
+              visibleRelations.map((relation) => (
+                <article key={relation.id} className="rounded-2xl border border-[color:var(--border)] bg-white p-4">
+                  <p className="text-sm font-semibold">{relationLabel(relation.relationType)}</p>
+                  <p className="mt-2 text-sm text-[color:var(--muted)]">
+                    {relation.fromMember.fullName} → {relation.toMember.fullName}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(relation)}
+                    className="mt-3 rounded-xl border border-red-200 px-3 py-2 text-xs text-red-600"
+                  >
+                    删除
+                  </button>
+                </article>
+              ))
+            )}
+          </div>
+
+          <div className="table-scroll hidden rounded-[28px] border border-[color:var(--border)] bg-white md:block">
+            <table className="divide-y divide-[color:var(--border)] text-left text-sm">
+              <thead className="bg-[color:var(--surface)] text-[color:var(--muted)]">
+                <tr>
+                  <th className="px-4 py-3 font-medium">关系类型</th>
+                  <th className="px-4 py-3 font-medium">起点成员</th>
+                  <th className="px-4 py-3 font-medium">终点成员</th>
+                  <th className="px-4 py-3 font-medium">操作</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[color:var(--border)]">
+                {visibleRelations.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="px-5 py-10 text-center text-[color:var(--muted)]">
+                      当前没有匹配关系。
+                    </td>
+                  </tr>
+                ) : (
+                  visibleRelations.map((relation) => (
+                    <tr key={relation.id} className="transition hover:bg-[color:var(--surface)]/70">
+                      <td className="px-4 py-3 font-medium">{relationLabel(relation.relationType)}</td>
+                      <td className="px-4 py-3 text-[color:var(--muted)]">{relation.fromMember.fullName}</td>
+                      <td className="px-4 py-3 text-[color:var(--muted)]">{relation.toMember.fullName}</td>
+                      <td className="px-4 py-3">
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(relation)}
+                          className="rounded-xl border border-red-200 px-3 py-2 text-xs text-red-600"
+                        >
+                          删除
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
         <div className="rounded-3xl border border-[color:var(--border)] bg-white p-5">
           <p className="text-xs tracking-[0.2em] text-[color:var(--muted)]">新增关系</p>
           <h4 className="mt-2 font-[family-name:var(--font-serif)] text-2xl">录入成员关系</h4>
@@ -190,60 +268,6 @@ export function RelationManagement({ members, initialRelations }: Props) {
               {feedback}
             </p>
           ) : null}
-        </div>
-
-        <div className="space-y-4">
-          <div className="rounded-3xl border border-[color:var(--border)] bg-white p-4">
-            <label className="text-sm text-[color:var(--muted)]" htmlFor="relation-search">
-              搜索关系
-            </label>
-            <input
-              id="relation-search"
-              value={keyword}
-              onChange={(event) => setKeyword(event.target.value)}
-              placeholder="按成员姓名搜索"
-              className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-4 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
-            />
-          </div>
-
-          <div className="overflow-hidden rounded-[28px] border border-[color:var(--border)] bg-white">
-            <table className="min-w-full divide-y divide-[color:var(--border)] text-left text-sm">
-              <thead className="bg-[color:var(--surface)] text-[color:var(--muted)]">
-                <tr>
-                  <th className="px-4 py-3 font-medium">关系类型</th>
-                  <th className="px-4 py-3 font-medium">起点成员</th>
-                  <th className="px-4 py-3 font-medium">终点成员</th>
-                  <th className="px-4 py-3 font-medium">操作</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[color:var(--border)]">
-                {visibleRelations.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="px-5 py-10 text-center text-[color:var(--muted)]">
-                      当前没有匹配关系。
-                    </td>
-                  </tr>
-                ) : (
-                  visibleRelations.map((relation) => (
-                    <tr key={relation.id} className="transition hover:bg-[color:var(--surface)]/70">
-                      <td className="px-4 py-3 font-medium">{relationLabel(relation.relationType)}</td>
-                      <td className="px-4 py-3 text-[color:var(--muted)]">{relation.fromMember.fullName}</td>
-                      <td className="px-4 py-3 text-[color:var(--muted)]">{relation.toMember.fullName}</td>
-                      <td className="px-4 py-3">
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(relation)}
-                          className="rounded-xl border border-red-200 px-3 py-2 text-xs text-red-600"
-                        >
-                          删除
-                        </button>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
         </div>
       </div>
     </section>

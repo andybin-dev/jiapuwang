@@ -191,11 +191,11 @@ export function MaterialManagement({ members, initialMaterials }: Props) {
   }
 
   return (
-    <section className="rounded-[32px] border border-[color:var(--border)] bg-[color:var(--surface)] p-6 shadow-[0_18px_70px_rgba(92,47,18,0.05)]">
+    <section className="rounded-[24px] border border-[color:var(--border)] bg-[color:var(--surface)] p-4 shadow-[0_18px_70px_rgba(92,47,18,0.05)] sm:rounded-[28px] sm:p-5 lg:rounded-[32px] lg:p-6">
       <div className="flex flex-col gap-3 border-b border-[color:var(--border)] pb-6 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="text-xs tracking-[0.24em] text-[color:var(--muted)]">资料库管理</p>
-          <h3 className="mt-2 font-[family-name:var(--font-serif)] text-3xl">资料上传、成员绑定与检索</h3>
+          <h3 className="mobile-title mt-2 font-[family-name:var(--font-serif)] text-3xl">资料上传、成员绑定与检索</h3>
           <p className="mt-3 text-sm leading-7 text-[color:var(--muted)]">
             当前支持图片和文档上传、绑定成员、关键词检索与资料删除，满足 M4 核心流程。
           </p>
@@ -256,7 +256,7 @@ export function MaterialManagement({ members, initialMaterials }: Props) {
           ) : (
             visibleMaterials.map((material) => (
               <article key={material.id} className="rounded-3xl border border-[color:var(--border)] bg-white p-5">
-                <div className="flex items-start justify-between gap-3">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div>
                     <h4 className="text-lg font-semibold text-[color:var(--foreground)]">{material.fileName}</h4>
                     <p className="mt-1 text-xs text-[color:var(--muted)]">
@@ -265,7 +265,7 @@ export function MaterialManagement({ members, initialMaterials }: Props) {
                     </p>
                   </div>
 
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     <a
                       href={`/api/materials/${material.id}/file`}
                       target="_blank"

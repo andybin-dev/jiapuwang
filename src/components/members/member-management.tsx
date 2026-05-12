@@ -92,6 +92,7 @@ export function MemberManagement({ initialMembers }: Props) {
   const [keyword, setKeyword] = useState("");
   const [formState, setFormState] = useState<FormState>(emptyFormState);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [detailMemberId, setDetailMemberId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
@@ -119,8 +120,17 @@ export function MemberManagement({ initialMembers }: Props) {
   function fillForEdit(member: MemberItem) {
     setEditingId(member.id);
     setFormState(mapMemberToFormState(member));
+    setDetailMemberId(null);
     setFeedback(`正在编辑：${member.fullName}`);
   }
+
+  const detailMember = useMemo(() => {
+    if (!detailMemberId) {
+      return null;
+    }
+
+    return members.find((item) => item.id === detailMemberId) ?? null;
+  }, [detailMemberId, members]);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -237,23 +247,27 @@ export function MemberManagement({ initialMembers }: Props) {
         resetForm();
       }
 
+      if (detailMemberId === member.id) {
+        setDetailMemberId(null);
+      }
+
       setFeedback("成员已删除。若存在关联关系或资料绑定，已一并清理。");
     });
   }
 
   return (
-    <section className="rounded-[32px] border border-[color:var(--border)] bg-[color:var(--surface)] p-6 shadow-[0_18px_70px_rgba(92,47,18,0.05)]">
+    <section className="rounded-[24px] border border-[color:var(--border)] bg-[color:var(--surface)] p-4 shadow-[0_18px_70px_rgba(92,47,18,0.05)] sm:rounded-[28px] sm:p-5 lg:rounded-[32px] lg:p-6">
       <div className="flex flex-col gap-3 border-b border-[color:var(--border)] pb-6 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="text-xs tracking-[0.24em] text-[color:var(--muted)]">成员管理</p>
-          <h3 className="mt-2 font-[family-name:var(--font-serif)] text-3xl">成员新增、编辑与删除</h3>
+          <h3 className="mobile-title mt-2 font-[family-name:var(--font-serif)] text-3xl">成员新增、编辑与删除</h3>
           <p className="mt-3 text-sm leading-7 text-[color:var(--muted)]">
             支持成员新增、编辑、删除，并可维护出生/去世时间（公历/农历）与备注信息。
           </p>
         </div>
       </div>
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
+      <div className="mt-6 space-y-6">
         <div className="space-y-4">
           <div className="rounded-3xl border border-[color:var(--border)] bg-white p-4">
             <label className="text-sm text-[color:var(--muted)]" htmlFor="member-search">
@@ -269,8 +283,59 @@ export function MemberManagement({ initialMembers }: Props) {
             />
           </div>
 
-          <div className="overflow-hidden rounded-[28px] border border-[color:var(--border)] bg-white">
-            <table className="min-w-full divide-y divide-[color:var(--border)] text-left text-sm">
+          <div className="space-y-3 md:hidden">
+            {visibleMembers.length === 0 ? (
+              <div className="rounded-2xl border border-[color:var(--border)] bg-white px-4 py-8 text-center text-sm text-[color:var(--muted)]">
+                没有匹配成员。
+              </div>
+            ) : (
+              visibleMembers.map((member) => (
+                <article key={member.id} className="rounded-2xl border border-[color:var(--border)] bg-white p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h4 className="text-base font-semibold">{member.fullName}</h4>
+                      <p className="mt-1 text-xs text-[color:var(--muted)]">
+                        {genderLabel(member.gender)} · {aliveStatusLabel(member.aliveStatus)} · {member.paternalGeneration ?? "未定"} 代
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 space-y-1 text-sm text-[color:var(--muted)]">
+                    <p>出生：{formatYearMonthWithCalendar(member.birthYearMonth, member.birthCalendar)}</p>
+                    <p>去世：{formatYearMonthWithCalendar(member.deathYearMonth, member.deathCalendar)}</p>
+                    <p>备注：{member.remark ?? "-"}</p>
+                  </div>
+
+                  <div className="mt-4 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDetailMemberId(member.id)}
+                      className="rounded-xl border border-[color:var(--border)] px-3 py-2 text-xs text-[color:var(--foreground)]"
+                    >
+                      查看详情
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => fillForEdit(member)}
+                      className="rounded-xl border border-[color:var(--border)] px-3 py-2 text-xs text-[color:var(--foreground)]"
+                    >
+                      编辑
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(member)}
+                      className="rounded-xl border border-red-200 px-3 py-2 text-xs text-red-600"
+                    >
+                      删除
+                    </button>
+                  </div>
+                </article>
+              ))
+            )}
+          </div>
+
+          <div className="table-scroll hidden rounded-[28px] border border-[color:var(--border)] bg-white md:block">
+            <table className="divide-y divide-[color:var(--border)] text-left text-sm">
               <thead className="bg-[color:var(--surface)] text-[color:var(--muted)]">
                 <tr>
                   <th className="px-4 py-3 font-medium">姓名</th>
@@ -349,7 +414,7 @@ export function MemberManagement({ initialMembers }: Props) {
               />
             </label>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-3 sm:grid-cols-2">
               <label className="block text-sm text-[color:var(--muted)]">
                 性别
                 <select
@@ -387,7 +452,7 @@ export function MemberManagement({ initialMembers }: Props) {
               </label>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-3 sm:grid-cols-2">
               <label className="block text-sm text-[color:var(--muted)]">
                 出生时间（YYYY-MM）
                 <input
@@ -418,7 +483,7 @@ export function MemberManagement({ initialMembers }: Props) {
               </label>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-3 sm:grid-cols-2">
               <label className="block text-sm text-[color:var(--muted)]">
                 去世时间（YYYY-MM）
                 <input
@@ -513,6 +578,52 @@ export function MemberManagement({ initialMembers }: Props) {
           ) : null}
         </div>
       </div>
+
+      {detailMember ? (
+        <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/35 p-3 sm:hidden">
+          <div className="w-full max-w-xl rounded-3xl border border-[color:var(--border)] bg-white p-5">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h4 className="text-xl font-[family-name:var(--font-serif)]">{detailMember.fullName}</h4>
+                <p className="mt-1 text-sm text-[color:var(--muted)]">
+                  {genderLabel(detailMember.gender)} · {aliveStatusLabel(detailMember.aliveStatus)} · {detailMember.paternalGeneration ?? "未定"} 代
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailMemberId(null)}
+                className="rounded-xl border border-[color:var(--border)] px-3 py-1 text-xs"
+              >
+                关闭
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-2 rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-4 text-sm text-[color:var(--muted)]">
+              <p>出生：{formatYearMonthWithCalendar(detailMember.birthYearMonth, detailMember.birthCalendar)}</p>
+              <p>去世：{formatYearMonthWithCalendar(detailMember.deathYearMonth, detailMember.deathCalendar)}</p>
+              <p>地址：{detailMember.address ?? "未填写"}</p>
+              <p>备注：{detailMember.remark ?? "-"}</p>
+            </div>
+
+            <div className="mt-4 flex gap-2">
+              <button
+                type="button"
+                onClick={() => fillForEdit(detailMember)}
+                className="rounded-xl border border-[color:var(--border)] px-3 py-2 text-xs text-[color:var(--foreground)]"
+              >
+                编辑成员
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDelete(detailMember)}
+                className="rounded-xl border border-red-200 px-3 py-2 text-xs text-red-600"
+              >
+                删除成员
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }

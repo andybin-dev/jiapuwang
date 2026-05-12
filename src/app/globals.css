@@ -50,3 +50,18 @@ a {
 button {
   cursor: pointer;
 }
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+.table-scroll table {
+  min-width: 860px;
+}
+
+@media (max-width: 767px) {
+  .mobile-title {
+    font-size: 1.5rem;
+    line-height: 2rem;
+  }
+}
