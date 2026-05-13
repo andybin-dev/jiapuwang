@@ -13,7 +13,9 @@
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:seed": "prisma db seed",
-    "backup": "sh scripts/backup.sh"
+    "backup": "sh scripts/backup.sh",
+    "docker:export": "sh scripts/export-image.sh",
+    "docker:import": "sh scripts/import-image.sh"
   },
   "prisma": {
     "seed": "node prisma/seed.mjs"

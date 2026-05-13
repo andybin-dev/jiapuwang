@@ -85,3 +85,88 @@
 2. 将 uploads 与 SQLite 数据文件挂载到持久化卷。
 3. 仅内网开放管理端，避免公网直接暴露。
 4. 定期执行备份并验证恢复流程。
+
+## 7. 镜像导出与离线分发
+
+适用于无法直接访问镜像仓库，或需要将镜像交付到内网环境的场景。
+
+1. 构建镜像
+- 运行：docker build -t family-genealogy-site:latest .
+
+2. 导出镜像为 tar 文件
+- 运行：docker save -o family-genealogy-site_latest.tar family-genealogy-site:latest
+
+3. 可选：压缩镜像文件（便于传输）
+- 运行：gzip -f family-genealogy-site_latest.tar
+- 压缩后文件名：family-genealogy-site_latest.tar.gz
+
+4. 在目标机器导入镜像
+- 未压缩 tar：docker load -i family-genealogy-site_latest.tar
+- 已压缩 tar.gz：gunzip -c family-genealogy-site_latest.tar.gz | docker load
+
+5. 校验镜像是否导入成功
+- 运行：docker images | grep family-genealogy-site
+
+6. 导入后启动容器（示例）
+- Compose 方式：docker compose up -d
+- 直接运行方式：docker run -d --name family-genealogy-site -p 3000:3000 family-genealogy-site:latest
+
+## 8. 一键命令模板（推荐）
+
+1. 本机构建并导出（自动使用日期标签）
+
+```bash
+APP_NAME="family-genealogy-site"
+TAG="$(date +%Y%m%d-%H%M%S)"
+IMAGE="${APP_NAME}:${TAG}"
+ARCHIVE="${APP_NAME}_${TAG}.tar"
+
+docker build -t "${IMAGE}" -t "${APP_NAME}:latest" . && \
+docker save -o "${ARCHIVE}" "${IMAGE}" && \
+gzip -f "${ARCHIVE}"
+
+echo "导出完成: ${ARCHIVE}.gz"
+```
+
+2. 目标机一键导入（以 gz 文件为例）
+
+```bash
+ARCHIVE_GZ="family-genealogy-site_20260513-120000.tar.gz"
+gunzip -c "${ARCHIVE_GZ}" | docker load
+docker images | grep family-genealogy-site
+```
+
+3. 导入后直接运行（latest 标签）
+
+```bash
+docker run -d \
+  --name family-genealogy-site \
+  -p 3000:3000 \
+  -e AUTH_SECRET="your-strong-secret" \
+  -e DATA_DIR=/app/data \
+  -e DB_FILE_PATH=/app/data/dev.db \
+  -e UPLOAD_DIR=/app/data/uploads \
+  -v "$(pwd)/data:/app/data" \
+  family-genealogy-site:latest
+```
+
+## 9. 脚本化执行（仓库内置）
+
+仓库已内置镜像导出与导入脚本，建议优先使用。
+
+1. 导出镜像（默认会压缩）
+- 运行：pnpm docker:export
+- 默认输出目录：`releases/`
+
+2. 指定标签导出
+- 运行：TAG=20260513-120000 pnpm docker:export
+
+3. 关闭压缩（导出 tar）
+- 运行：COMPRESS=false pnpm docker:export
+
+4. 导入镜像文件
+- 运行：pnpm docker:import -- ./releases/family-genealogy-site_20260513-120000.tar.gz
+
+5. 直接调用脚本（可选）
+- 导出：sh scripts/export-image.sh
+- 导入：sh scripts/import-image.sh ./releases/your-image.tar.gz
