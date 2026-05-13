@@ -10,6 +10,8 @@
   --accent-strong: #5c2f12;
   --accent-soft: #e8c89d;
   --muted: #6b5a4f;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --font-serif: Georgia, "Times New Roman", serif;
 }
 
 @theme inline {
@@ -20,10 +22,8 @@
   --color-border: var(--border);
   --color-accent: var(--accent);
   --color-accent-strong: var(--accent-strong);
-  --color-accent-soft: var(--accent-soft);
+  --color-accent-soft: var(--color-accent-soft);
   --color-muted: var(--muted);
-  --font-sans: var(--font-sans);
-  --font-serif: var(--font-serif);
 }
 
 * {

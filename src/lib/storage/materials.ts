@@ -3,6 +3,11 @@ import { promises as fs } from "fs";
 import path from "path";
 
 const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024;
+const DEFAULT_DATA_DIR = path.join(/* turbopackIgnore: true */ process.cwd(), "data");
+
+function getUploadRootDir() {
+  return process.env.UPLOAD_DIR ?? path.join(process.env.DATA_DIR ?? DEFAULT_DATA_DIR, "uploads");
+}
 
 const allowedMimeTypes = new Set([
   "image/jpeg",
@@ -52,7 +57,7 @@ export async function saveUploadFile(file: File) {
   const fileName = `${randomUUID()}${extension}`;
 
   const relativeDir = path.join("uploads", year, month);
-  const absoluteDir = path.join(process.cwd(), "uploads", year, month);
+  const absoluteDir = path.join(getUploadRootDir(), year, month);
   const relativePath = path.join(relativeDir, fileName);
   const absolutePath = path.join(absoluteDir, fileName);
 
@@ -78,5 +83,5 @@ export async function removeStoredFile(relativePath: string) {
 
 export function resolveStoredFilePath(relativePath: string) {
   const normalized = relativePath.replace(/\\/g, "/").replace(/^uploads\//, "");
-  return path.join(process.cwd(), "uploads", normalized);
+  return path.join(getUploadRootDir(), normalized);
 }

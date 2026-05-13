@@ -26,6 +26,44 @@
 
 首次登录后应尽快修改。
 
+## Docker 打包与运行
+
+1. 构建镜像
+- 运行：docker build -t family-genealogy-site:latest .
+
+2. 启动容器（推荐使用 compose）
+- 运行：docker compose up -d --build
+
+3. 直接运行容器（不使用 compose）
+- 运行：docker run -d \
+  --name family-genealogy-site \
+  -p 3000:3000 \
+  -e AUTH_SECRET="your-strong-secret" \
+  -e DATA_DIR=/app/data \
+  -e DB_FILE_PATH=/app/data/dev.db \
+  -e UPLOAD_DIR=/app/data/uploads \
+  -v "$(pwd)/data:/app/data" \
+  family-genealogy-site:latest
+
+## 环境变量建议
+
+1. 必填
+- AUTH_SECRET：登录会话签名密钥。
+
+2. 数据存储（推荐保留默认）
+- DATA_DIR：默认 `./data`（容器内建议 `/app/data`）。
+- DB_FILE_PATH：数据库文件路径，默认 `./data/dev.db`。
+- DATABASE_URL：可直接覆盖 Prisma 数据源；留空时会自动使用 `file:${DB_FILE_PATH}`。
+- UPLOAD_DIR：上传文件目录，默认 `./data/uploads`。
+
+3. 启动行为
+- RUN_DB_MIGRATIONS：默认 `true`，容器启动时执行 `prisma migrate deploy`。
+- RUN_DB_SEED：默认 `false`，仅首次初始化时建议设为 `true`。
+
+4. 其他可选
+- PORT：默认 `3000`。
+- SEED_ADMIN_USERNAME / SEED_ADMIN_PASSWORD：种子管理员账号密码。
+
 ## 备份与部署
 
 1. 执行备份：pnpm backup
