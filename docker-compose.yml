@@ -13,8 +13,10 @@ services:
       DATA_DIR: /app/data
       DB_FILE_PATH: /app/data/dev.db
       UPLOAD_DIR: /app/data/uploads
-      RUN_DB_MIGRATIONS: "true"
-      RUN_DB_SEED: "false"
+      RUN_DB_MIGRATIONS: ${RUN_DB_MIGRATIONS:-true}
+      RUN_DB_SEED: ${RUN_DB_SEED:-false}
+      SEED_ADMIN_USERNAME: ${SEED_ADMIN_USERNAME:-admin}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-ChangeMe123!}
     volumes:
       - ./data:/app/data
     restart: unless-stopped

@@ -33,6 +33,7 @@
 
 2. 启动容器（推荐使用 compose）
 - 运行：docker compose up -d --build
+- 首次初始化（注入默认管理员账号）可运行：RUN_DB_SEED=true docker compose up -d --build
 
 3. 直接运行容器（不使用 compose）
 - 运行：docker run -d \

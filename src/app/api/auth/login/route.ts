@@ -26,6 +26,18 @@ export async function POST(request: NextRequest) {
   });
 
   if (!admin) {
+    const totalAdmins = await prisma.adminUser.count();
+
+    if (totalAdmins === 0) {
+      return NextResponse.json(
+        {
+          message:
+            "系统尚未初始化管理员账号。请先执行数据库种子（例如：Docker 设置 RUN_DB_SEED=true 后重启容器，或在容器内运行 pnpm prisma db seed）。",
+        },
+        { status: 503 },
+      );
+    }
+
     return NextResponse.json({ message: "用户名或密码错误。" }, { status: 401 });
   }
 

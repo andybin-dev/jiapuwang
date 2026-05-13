@@ -32,6 +32,7 @@
 2. 使用 Compose 启动
 - 运行：docker compose up -d --build
 - 默认将宿主机 `./data` 挂载到容器 `/app/data`，用于持久化 SQLite 与上传文件。
+- 首次初始化如需自动注入管理员账号，可运行：`RUN_DB_SEED=true docker compose up -d --build`（初始化后建议恢复为 `false`）
 
 3. 数据库路径配置入口
 - 优先级：DATABASE_URL > DB_FILE_PATH > DATA_DIR
