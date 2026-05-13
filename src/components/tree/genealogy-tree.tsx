@@ -2,7 +2,7 @@
 
 import "@xyflow/react/dist/style.css";
 
-import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
   Controls,
@@ -17,6 +17,9 @@ import {
 import { AddChildDialog, AddSpouseDialog, ChildFormState, SpouseFormState } from "@/components/members/relation-dialogs";
 import { MemberDetailModal } from "@/components/members/member-detail-modal";
 import { MemberFormModal, MemberFormState } from "@/components/members/member-form-modal";
+import { useMemberImageWorkflow } from "@/hooks/use-member-image-workflow";
+import { useMemberRelationActions } from "@/hooks/use-member-relation-actions";
+import { useMemberUpsertAction } from "@/hooks/use-member-upsert-action";
 
 type TreeNodeData = {
   label?: string;
@@ -227,7 +230,16 @@ function GenealogyTreeInner() {
   const [editOpen, setEditOpen] = useState(false);
   const [editForm, setEditForm] = useState<MemberFormState | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
-  const [selectedImageFiles, setSelectedImageFiles] = useState<File[]>([]);
+  const {
+    selectedImageFiles,
+    selectedImagePreviews,
+    clearSelectedImages,
+    handleImageFilesChange,
+    uploadAndBindMemberImages,
+    unbindMemberImage,
+  } = useMemberImageWorkflow();
+  const { createRelatedMember } = useMemberRelationActions();
+  const { upsertMember } = useMemberUpsertAction();
 
   const [addChildOpen, setAddChildOpen] = useState(false);
   const [childForm, setChildForm] = useState<ChildFormState>({
@@ -245,15 +257,6 @@ function GenealogyTreeInner() {
   });
   const [savingSpouse, setSavingSpouse] = useState(false);
 
-  const selectedImagePreviews = useMemo(() => {
-    return selectedImageFiles.map((file) => ({
-      name: file.name,
-      size: file.size,
-      lastModified: file.lastModified,
-      url: URL.createObjectURL(file),
-    }));
-  }, [selectedImageFiles]);
-
   useEffect(() => {
     function syncFullscreenState() {
       setIsFullscreen(document.fullscreenElement === treeSectionRef.current);
@@ -265,14 +268,6 @@ function GenealogyTreeInner() {
       document.removeEventListener("fullscreenchange", syncFullscreenState);
     };
   }, []);
-
-  useEffect(() => {
-    return () => {
-      for (const preview of selectedImagePreviews) {
-        URL.revokeObjectURL(preview.url);
-      }
-    };
-  }, [selectedImagePreviews]);
 
   useEffect(() => {
     let active = true;
@@ -405,92 +400,8 @@ function GenealogyTreeInner() {
       remark: selectedNode.remark ?? "",
       paternalGeneration: selectedNode.paternalGeneration == null ? "" : String(selectedNode.paternalGeneration),
     });
-    setSelectedImageFiles([]);
+    clearSelectedImages();
     setEditOpen(true);
-  }
-
-  function onImageFilesChange(event: ChangeEvent<HTMLInputElement>) {
-    const pickedFiles = Array.from(event.target.files ?? []);
-
-    if (pickedFiles.length === 0) {
-      return;
-    }
-
-    const maxUploadSizeBytes = 20 * 1024 * 1024;
-    const validFiles: File[] = [];
-    const oversizeNames: string[] = [];
-
-    for (const file of pickedFiles) {
-      if (file.size > maxUploadSizeBytes) {
-        oversizeNames.push(file.name);
-        continue;
-      }
-      validFiles.push(file);
-    }
-
-    setSelectedImageFiles((prev) => {
-      const merged = [...prev];
-
-      for (const file of validFiles) {
-        const exists = merged.some(
-          (current) =>
-            current.name === file.name &&
-            current.size === file.size &&
-            current.lastModified === file.lastModified
-        );
-
-        if (!exists) {
-          merged.push(file);
-        }
-      }
-
-      return merged;
-    });
-
-    if (oversizeNames.length > 0) {
-      setPanelMessage(`以下图片超过 20MB，已跳过：${oversizeNames.join("、")}`);
-    }
-
-    event.target.value = "";
-  }
-
-  async function uploadAndBindNodeImages(memberId: string, files: File[]) {
-    let uploadedCount = 0;
-    const failedNames: string[] = [];
-
-    for (const file of files) {
-      const uploadData = new FormData();
-      uploadData.append("file", file);
-
-      const uploadResponse = await fetch("/api/materials/upload", {
-        method: "POST",
-        body: uploadData,
-      });
-
-      const uploadPayload = (await uploadResponse.json().catch(() => null)) as { item?: { id: string }; message?: string } | null;
-
-      if (!uploadResponse.ok || !uploadPayload?.item) {
-        failedNames.push(file.name);
-        continue;
-      }
-
-      const bindResponse = await fetch(`/api/materials/${uploadPayload.item.id}/bind-member`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ memberId, note: "成员信息图片" }),
-      });
-
-      if (!bindResponse.ok) {
-        failedNames.push(file.name);
-        continue;
-      }
-
-      uploadedCount += 1;
-    }
-
-    return { uploadedCount, failedNames };
   }
 
   function openAddChildDialog() {
@@ -535,39 +446,22 @@ function GenealogyTreeInner() {
     setSavingEdit(true);
     setPanelMessage(null);
 
-    const response = await fetch(`/api/members/${selectedNode.id}`, {
-      method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        ...editForm,
-        deathCalendar: editForm.deathCalendar || null,
-      }),
+    const result = await upsertMember({
+      memberId: selectedNode.id,
+      payload: editForm,
+      failedMessage: "编辑成员失败",
     });
 
-    const payload = (await response.json().catch(() => null)) as {
-      item?: { fullName: string };
-      message?: string;
-      errors?: {
-        fieldErrors?: Record<string, string[] | undefined>;
-        formErrors?: string[];
-      };
-    } | null;
-
-    if (!response.ok) {
-      const firstFieldError = payload?.errors?.fieldErrors
-        ? Object.values(payload.errors.fieldErrors).find((item) => Array.isArray(item) && item.length > 0)?.[0]
-        : null;
-      setPanelMessage(firstFieldError ?? payload?.errors?.formErrors?.[0] ?? payload?.message ?? "编辑成员失败");
+    if (!result.ok) {
+      setPanelMessage(result.message);
       setSavingEdit(false);
       return;
     }
 
-    let nextMessage = `成员 ${payload?.item?.fullName ?? ""} 已更新`;
+    let nextMessage = `成员 ${result.item.fullName} 已更新`;
 
     if (selectedImageFiles.length > 0) {
-      const result = await uploadAndBindNodeImages(selectedNode.id, selectedImageFiles);
+      const result = await uploadAndBindMemberImages(selectedNode.id);
       if (result.uploadedCount > 0) {
         nextMessage += `，已上传 ${result.uploadedCount} 张图片`;
       }
@@ -577,7 +471,7 @@ function GenealogyTreeInner() {
     }
 
     setEditOpen(false);
-    setSelectedImageFiles([]);
+    clearSelectedImages();
     setSavingEdit(false);
     setPanelMessage(nextMessage);
     await refreshSubtree();
@@ -593,18 +487,10 @@ function GenealogyTreeInner() {
       return;
     }
 
-    const response = await fetch(`/api/materials/${image.id}/unbind-member`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ memberId: selectedNode.id }),
-    });
+    const result = await unbindMemberImage(selectedNode.id, image.id);
 
-    const payload = (await response.json().catch(() => null)) as { message?: string } | null;
-
-    if (!response.ok) {
-      setPanelMessage(payload?.message ?? "解绑图片失败");
+    if (!result.ok) {
+      setPanelMessage(result.message ?? "解绑图片失败");
       return;
     }
 
@@ -622,12 +508,10 @@ function GenealogyTreeInner() {
     setSavingChild(true);
     setPanelMessage(null);
 
-    const createMemberResponse = await fetch("/api/members", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
+    const result = await createRelatedMember({
+      fromMemberId: selectedNode.id,
+      relationType: childForm.relationType,
+      memberPayload: {
         fullName: childForm.fullName,
         gender: childForm.gender,
         birthYearMonth: childForm.birthYearMonth,
@@ -637,49 +521,20 @@ function GenealogyTreeInner() {
           childForm.relationType === "FATHER_OF" && selectedNode.paternalGeneration
             ? selectedNode.paternalGeneration + 1
             : null,
-      }),
-    });
-
-    const createMemberPayload = (await createMemberResponse.json().catch(() => null)) as {
-      item?: { id: string; fullName: string };
-      message?: string;
-      errors?: {
-        fieldErrors?: Record<string, string[] | undefined>;
-      };
-    } | null;
-
-    if (!createMemberResponse.ok || !createMemberPayload?.item) {
-      const firstFieldError = createMemberPayload?.errors?.fieldErrors
-        ? Object.values(createMemberPayload.errors.fieldErrors).find((item) => Array.isArray(item) && item.length > 0)?.[0]
-        : null;
-      setPanelMessage(firstFieldError ?? createMemberPayload?.message ?? "新增子女失败");
-      setSavingChild(false);
-      return;
-    }
-
-    const createRelationResponse = await fetch("/api/relations", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        fromMemberId: selectedNode.id,
-        toMemberId: createMemberPayload.item.id,
-        relationType: childForm.relationType,
-      }),
+      createMemberFailedMessage: "新增子女失败",
+      createRelationFailedMessage: "子女关系创建失败",
     });
 
-    const createRelationPayload = (await createRelationResponse.json().catch(() => null)) as { message?: string } | null;
-
-    if (!createRelationResponse.ok) {
-      setPanelMessage(createRelationPayload?.message ?? "子女关系创建失败");
+    if (!result.ok) {
+      setPanelMessage(result.message);
       setSavingChild(false);
       return;
     }
 
     setAddChildOpen(false);
     setSavingChild(false);
-    setPanelMessage(`子女 ${createMemberPayload.item.fullName} 已添加`);
+    setPanelMessage(`子女 ${result.item.fullName} 已添加`);
     await refreshSubtree();
   }
 
@@ -693,60 +548,29 @@ function GenealogyTreeInner() {
     setSavingSpouse(true);
     setPanelMessage(null);
 
-    const createMemberResponse = await fetch("/api/members", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
+    const result = await createRelatedMember({
+      fromMemberId: selectedNode.id,
+      relationType: "SPOUSE_OF",
+      memberPayload: {
         fullName: spouseForm.fullName,
         gender: spouseForm.gender,
         birthYearMonth: spouseForm.birthYearMonth,
         birthCalendar: "SOLAR",
         aliveStatus: "UNKNOWN",
-      }),
-    });
-
-    const createMemberPayload = (await createMemberResponse.json().catch(() => null)) as {
-      item?: { id: string; fullName: string };
-      message?: string;
-      errors?: {
-        fieldErrors?: Record<string, string[] | undefined>;
-      };
-    } | null;
-
-    if (!createMemberResponse.ok || !createMemberPayload?.item) {
-      const firstFieldError = createMemberPayload?.errors?.fieldErrors
-        ? Object.values(createMemberPayload.errors.fieldErrors).find((item) => Array.isArray(item) && item.length > 0)?.[0]
-        : null;
-      setPanelMessage(firstFieldError ?? createMemberPayload?.message ?? "新增配偶失败");
-      setSavingSpouse(false);
-      return;
-    }
-
-    const createRelationResponse = await fetch("/api/relations", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        fromMemberId: selectedNode.id,
-        toMemberId: createMemberPayload.item.id,
-        relationType: "SPOUSE_OF",
-      }),
+      createMemberFailedMessage: "新增配偶失败",
+      createRelationFailedMessage: "配偶关系创建失败",
     });
 
-    const createRelationPayload = (await createRelationResponse.json().catch(() => null)) as { message?: string } | null;
-
-    if (!createRelationResponse.ok) {
-      setPanelMessage(createRelationPayload?.message ?? "配偶关系创建失败");
+    if (!result.ok) {
+      setPanelMessage(result.message);
       setSavingSpouse(false);
       return;
     }
 
     setAddSpouseOpen(false);
     setSavingSpouse(false);
-    setPanelMessage(`配偶 ${createMemberPayload.item.fullName} 已添加`);
+    setPanelMessage(`配偶 ${result.item.fullName} 已添加`);
     await refreshSubtree();
   }
 
@@ -897,11 +721,16 @@ function GenealogyTreeInner() {
         onSubmit={handleSubmitEdit}
         onClose={() => {
           setEditOpen(false);
-          setSelectedImageFiles([]);
+          clearSelectedImages();
         }}
         onFormStateChange={(next) => setEditForm(next)}
-        onImageFilesChange={onImageFilesChange}
-        onClearSelectedImages={() => setSelectedImageFiles([])}
+        onImageFilesChange={(event) => {
+          const { oversizeNames } = handleImageFilesChange(event);
+          if (oversizeNames.length > 0) {
+            setPanelMessage(`以下图片超过 20MB，已跳过：${oversizeNames.join("、")}`);
+          }
+        }}
+        onClearSelectedImages={clearSelectedImages}
         onExistingImageAction={(image) => {
           void handleUnbindImageFromSelectedNode(image);
         }}

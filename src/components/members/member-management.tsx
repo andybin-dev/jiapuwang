@@ -1,10 +1,14 @@
 "use client";
 
 import Image from "next/image";
-import { ChangeEvent, FormEvent, useEffect, useMemo, useState, useTransition } from "react";
+import { FormEvent, useMemo, useState, useTransition } from "react";
 import { AddChildDialog, AddSpouseDialog, ChildFormState, SpouseFormState } from "@/components/members/relation-dialogs";
 import { MemberDetailImage, MemberDetailModal } from "@/components/members/member-detail-modal";
 import { MemberFormModal } from "@/components/members/member-form-modal";
+import { useMemberDeleteAction } from "@/hooks/use-member-delete-action";
+import { useMemberImageWorkflow } from "@/hooks/use-member-image-workflow";
+import { useMemberRelationActions } from "@/hooks/use-member-relation-actions";
+import { useMemberUpsertAction } from "@/hooks/use-member-upsert-action";
 
 type MemberImageItem = {
   id: string;
@@ -132,8 +136,6 @@ function materialFileUrl(materialId: string) {
   return `/api/materials/${materialId}/file`;
 }
 
-const MAX_UPLOAD_SIZE_BYTES = 20 * 1024 * 1024;
-
 export function MemberManagement({ initialMembers }: Props) {
   const [members, setMembers] = useState(initialMembers);
   const [keyword, setKeyword] = useState("");
@@ -142,7 +144,6 @@ export function MemberManagement({ initialMembers }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [detailMemberId, setDetailMemberId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
-  const [selectedImageFiles, setSelectedImageFiles] = useState<File[]>([]);
   const [activeImage, setActiveImage] = useState<{ memberName: string; image: MemberDetailImage } | null>(null);
   const [addChildOpen, setAddChildOpen] = useState(false);
   const [childForm, setChildForm] = useState<ChildFormState>({
@@ -160,6 +161,17 @@ export function MemberManagement({ initialMembers }: Props) {
   });
   const [savingSpouse, setSavingSpouse] = useState(false);
   const [isPending, startTransition] = useTransition();
+  const {
+    selectedImageFiles,
+    selectedImagePreviews,
+    clearSelectedImages,
+    handleImageFilesChange,
+    uploadAndBindMemberImages,
+    unbindMemberImage,
+  } = useMemberImageWorkflow();
+  const { deleteMember } = useMemberDeleteAction();
+  const { createRelatedMember } = useMemberRelationActions();
+  const { upsertMember } = useMemberUpsertAction();
   const editingMember = useMemo(() => {
     if (!editingId) {
       return null;
@@ -167,23 +179,6 @@ export function MemberManagement({ initialMembers }: Props) {
 
     return members.find((member) => member.id === editingId) ?? null;
   }, [editingId, members]);
-
-  const selectedImagePreviews = useMemo(() => {
-    return selectedImageFiles.map((file) => ({
-      name: file.name,
-      size: file.size,
-      lastModified: file.lastModified,
-      url: URL.createObjectURL(file),
-    }));
-  }, [selectedImageFiles]);
-
-  useEffect(() => {
-    return () => {
-      for (const preview of selectedImagePreviews) {
-        URL.revokeObjectURL(preview.url);
-      }
-    };
-  }, [selectedImagePreviews]);
 
   const visibleMembers = useMemo(() => {
     const trimmedKeyword = keyword.trim().toLowerCase();
@@ -204,7 +199,7 @@ export function MemberManagement({ initialMembers }: Props) {
   function resetForm() {
     setEditingId(null);
     setFormState(emptyFormState);
-    setSelectedImageFiles([]);
+    clearSelectedImages();
     setFormModalOpen(false);
 
     const fileInput = document.getElementById("member-image-upload-input") as HTMLInputElement | null;
@@ -224,119 +219,8 @@ export function MemberManagement({ initialMembers }: Props) {
   function openCreateMemberDialog() {
     setEditingId(null);
     setFormState(emptyFormState);
-    setSelectedImageFiles([]);
+    clearSelectedImages();
     setFormModalOpen(true);
-  }
-
-  function onImageFilesChange(event: ChangeEvent<HTMLInputElement>) {
-    const pickedFiles = Array.from(event.target.files ?? []);
-
-    if (pickedFiles.length === 0) {
-      return;
-    }
-
-    const validFiles: File[] = [];
-    const oversizeNames: string[] = [];
-
-    for (const file of pickedFiles) {
-      if (file.size > MAX_UPLOAD_SIZE_BYTES) {
-        oversizeNames.push(file.name);
-        continue;
-      }
-
-      validFiles.push(file);
-    }
-
-    setSelectedImageFiles((prev) => {
-      const merged = [...prev];
-
-      for (const file of validFiles) {
-        const exists = merged.some(
-          (current) =>
-            current.name === file.name &&
-            current.size === file.size &&
-            current.lastModified === file.lastModified
-        );
-
-        if (!exists) {
-          merged.push(file);
-        }
-      }
-
-      return merged;
-    });
-
-    if (oversizeNames.length > 0) {
-      setFeedback(`以下图片超过 20MB，已跳过：${oversizeNames.join("、")}`);
-    }
-
-    event.target.value = "";
-  }
-
-  async function uploadAndBindMemberImages(memberId: string, files: File[]) {
-    const uploadedImages: MemberImageItem[] = [];
-    const failedNames: string[] = [];
-
-    for (const file of files) {
-      const uploadData = new FormData();
-      uploadData.append("file", file);
-
-      const uploadResponse = await fetch("/api/materials/upload", {
-        method: "POST",
-        body: uploadData,
-      });
-
-      const uploadPayload = (await uploadResponse.json().catch(() => null)) as
-        | {
-            item?: MemberImageItem;
-            message?: string;
-          }
-        | null;
-
-      if (!uploadResponse.ok || !uploadPayload?.item) {
-        failedNames.push(file.name);
-        continue;
-      }
-
-      const bindResponse = await fetch(`/api/materials/${uploadPayload.item.id}/bind-member`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          memberId,
-          note: "成员信息图片",
-        }),
-      });
-
-      if (!bindResponse.ok) {
-        await fetch(`/api/materials/${uploadPayload.item.id}`, {
-          method: "DELETE",
-        }).catch(() => null);
-        failedNames.push(file.name);
-        continue;
-      }
-
-      uploadedImages.push(uploadPayload.item);
-    }
-
-    if (uploadedImages.length > 0) {
-      setMembers((prev) =>
-        prev.map((member) =>
-          member.id === memberId
-            ? {
-                ...member,
-                images: [...uploadedImages, ...member.images],
-              }
-            : member
-        )
-      );
-    }
-
-    return {
-      uploadedCount: uploadedImages.length,
-      failedNames,
-    };
   }
 
   const detailMember = useMemo(() => {
@@ -365,54 +249,51 @@ export function MemberManagement({ initialMembers }: Props) {
         paternalGeneration: formState.paternalGeneration,
       };
 
-      const endpoint = editingId ? `/api/members/${editingId}` : "/api/members";
-      const method = editingId ? "PATCH" : "POST";
-
-      const response = await fetch(endpoint, {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+      const result = await upsertMember({
+        memberId: editingId ?? undefined,
+        payload,
+        failedMessage: "提交失败，请检查输入后重试。",
       });
 
-      const data = (await response.json().catch(() => null)) as {
-        item?: MemberItem;
-        message?: string;
-        errors?: {
-          fieldErrors?: Record<string, string[] | undefined>;
-          formErrors?: string[];
-        };
-      } | null;
-
-      if (!response.ok || !data?.item) {
-        const firstFieldError = data?.errors?.fieldErrors
-          ? Object.values(data.errors.fieldErrors).find((value) => Array.isArray(value) && value.length > 0)?.[0]
-          : null;
-        const firstFormError = data?.errors?.formErrors?.[0] ?? null;
-        setFeedback(firstFieldError ?? firstFormError ?? data?.message ?? "提交失败，请检查输入后重试。");
+      if (!result.ok) {
+        setFeedback(result.message);
         return;
       }
 
-      const targetMemberId = editingId ?? data.item.id;
+      const targetMemberId = editingId ?? result.item.id;
 
       if (editingId) {
         setMembers((prev) =>
           prev.map((member) =>
             member.id === editingId
               ? {
-                  ...data.item!,
+                  ...result.item,
                   images: member.images,
                 }
               : member
           )
         );
       } else {
-        setMembers((prev) => [{ ...data.item!, images: [] }, ...prev]);
+        setMembers((prev) => [{ ...result.item, images: [] }, ...prev]);
       }
 
       let nextFeedback = editingId ? "成员信息已更新。" : "成员已新增。";
 
       if (selectedImageFiles.length > 0) {
-        const result = await uploadAndBindMemberImages(targetMemberId, selectedImageFiles);
+        const result = await uploadAndBindMemberImages(targetMemberId);
+
+        if (result.uploadedItems.length > 0) {
+          setMembers((prev) =>
+            prev.map((member) =>
+              member.id === targetMemberId
+                ? {
+                    ...member,
+                    images: [...result.uploadedItems, ...member.images],
+                  }
+                : member
+            )
+          );
+        }
 
         if (result.uploadedCount > 0) {
           nextFeedback += ` 已上传 ${result.uploadedCount} 张图片。`;
@@ -439,24 +320,13 @@ export function MemberManagement({ initialMembers }: Props) {
     setFeedback(null);
 
     startTransition(async () => {
-      let response = await fetch(`/api/members/${member.id}`, {
-        method: "DELETE",
-      });
+      let result = await deleteMember(member.id);
 
-      let data = (await response.json().catch(() => null)) as
-        | {
-            message?: string;
-            relationCount?: number;
-            bindingCount?: number;
-            canForceDelete?: boolean;
-          }
-        | null;
-
-      if (response.status === 409 && data?.canForceDelete) {
-        const relationCount = data.relationCount ?? 0;
-        const bindingCount = data.bindingCount ?? 0;
+      if (!result.ok && result.status === 409 && result.canForceDelete) {
+        const relationCount = result.relationCount ?? 0;
+        const bindingCount = result.bindingCount ?? 0;
         const forceConfirmed = window.confirm(
-          `${data.message ?? "该成员存在关联数据。"}\n\n` +
+          `${result.message ?? "该成员存在关联数据。"}\n\n` +
             `关联关系：${relationCount} 条\n关联资料：${bindingCount} 条\n\n` +
             "是否执行强制删除？\n强制删除会清理该成员的所有关系和资料绑定记录。"
         );
@@ -466,18 +336,11 @@ export function MemberManagement({ initialMembers }: Props) {
           return;
         }
 
-        response = await fetch(`/api/members/${member.id}?force=true`, {
-          method: "DELETE",
-          headers: {
-            "x-force-delete": "1",
-          },
-        });
-
-        data = (await response.json().catch(() => null)) as { message?: string } | null;
+        result = await deleteMember(member.id, true);
       }
 
-      if (!response.ok) {
-        setFeedback(data?.message ?? "删除失败，请稍后重试。");
+      if (!result.ok) {
+        setFeedback(result.message ?? "删除失败，请稍后重试。");
         return;
       }
 
@@ -506,18 +369,10 @@ export function MemberManagement({ initialMembers }: Props) {
     setFeedback(null);
 
     startTransition(async () => {
-      const response = await fetch(`/api/materials/${image.id}/unbind-member`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ memberId }),
-      });
+      const result = await unbindMemberImage(memberId, image.id);
 
-      const payload = (await response.json().catch(() => null)) as { message?: string } | null;
-
-      if (!response.ok) {
-        setFeedback(payload?.message ?? "解绑图片失败，请稍后重试。");
+      if (!result.ok) {
+        setFeedback(result.message ?? "解绑图片失败，请稍后重试。");
         return;
       }
 
@@ -567,12 +422,10 @@ export function MemberManagement({ initialMembers }: Props) {
     setSavingChild(true);
     setFeedback(null);
 
-    const createMemberResponse = await fetch("/api/members", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
+    const result = await createRelatedMember({
+      fromMemberId: detailMember.id,
+      relationType: childForm.relationType,
+      memberPayload: {
         fullName: childForm.fullName,
         gender: childForm.gender,
         birthYearMonth: childForm.birthYearMonth,
@@ -582,50 +435,21 @@ export function MemberManagement({ initialMembers }: Props) {
           childForm.relationType === "FATHER_OF" && detailMember.paternalGeneration
             ? detailMember.paternalGeneration + 1
             : null,
-      }),
-    });
-
-    const createMemberPayload = (await createMemberResponse.json().catch(() => null)) as {
-      item?: MemberItem;
-      message?: string;
-      errors?: {
-        fieldErrors?: Record<string, string[] | undefined>;
-      };
-    } | null;
-
-    if (!createMemberResponse.ok || !createMemberPayload?.item) {
-      const firstFieldError = createMemberPayload?.errors?.fieldErrors
-        ? Object.values(createMemberPayload.errors.fieldErrors).find((item) => Array.isArray(item) && item.length > 0)?.[0]
-        : null;
-      setFeedback(firstFieldError ?? createMemberPayload?.message ?? "新增子女失败");
-      setSavingChild(false);
-      return;
-    }
-
-    const createRelationResponse = await fetch("/api/relations", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        fromMemberId: detailMember.id,
-        toMemberId: createMemberPayload.item.id,
-        relationType: childForm.relationType,
-      }),
+      createMemberFailedMessage: "新增子女失败",
+      createRelationFailedMessage: "子女关系创建失败",
     });
 
-    const createRelationPayload = (await createRelationResponse.json().catch(() => null)) as { message?: string } | null;
-
-    if (!createRelationResponse.ok) {
-      setFeedback(createRelationPayload?.message ?? "子女关系创建失败");
+    if (!result.ok) {
+      setFeedback(result.message);
       setSavingChild(false);
       return;
     }
 
-    setMembers((prev) => [{ ...createMemberPayload.item!, images: [] }, ...prev]);
+    setMembers((prev) => [{ ...result.item, images: [] }, ...prev]);
     setAddChildOpen(false);
     setSavingChild(false);
-    setFeedback(`子女 ${createMemberPayload.item.fullName} 已添加`);
+    setFeedback(`子女 ${result.item.fullName} 已添加`);
   }
 
   async function handleSubmitAddSpouse(event: FormEvent<HTMLFormElement>) {
@@ -638,61 +462,30 @@ export function MemberManagement({ initialMembers }: Props) {
     setSavingSpouse(true);
     setFeedback(null);
 
-    const createMemberResponse = await fetch("/api/members", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
+    const result = await createRelatedMember({
+      fromMemberId: detailMember.id,
+      relationType: "SPOUSE_OF",
+      memberPayload: {
         fullName: spouseForm.fullName,
         gender: spouseForm.gender,
         birthYearMonth: spouseForm.birthYearMonth,
         birthCalendar: "SOLAR",
         aliveStatus: "UNKNOWN",
-      }),
-    });
-
-    const createMemberPayload = (await createMemberResponse.json().catch(() => null)) as {
-      item?: MemberItem;
-      message?: string;
-      errors?: {
-        fieldErrors?: Record<string, string[] | undefined>;
-      };
-    } | null;
-
-    if (!createMemberResponse.ok || !createMemberPayload?.item) {
-      const firstFieldError = createMemberPayload?.errors?.fieldErrors
-        ? Object.values(createMemberPayload.errors.fieldErrors).find((item) => Array.isArray(item) && item.length > 0)?.[0]
-        : null;
-      setFeedback(firstFieldError ?? createMemberPayload?.message ?? "新增配偶失败");
-      setSavingSpouse(false);
-      return;
-    }
-
-    const createRelationResponse = await fetch("/api/relations", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        fromMemberId: detailMember.id,
-        toMemberId: createMemberPayload.item.id,
-        relationType: "SPOUSE_OF",
-      }),
+      createMemberFailedMessage: "新增配偶失败",
+      createRelationFailedMessage: "配偶关系创建失败",
     });
 
-    const createRelationPayload = (await createRelationResponse.json().catch(() => null)) as { message?: string } | null;
-
-    if (!createRelationResponse.ok) {
-      setFeedback(createRelationPayload?.message ?? "配偶关系创建失败");
+    if (!result.ok) {
+      setFeedback(result.message);
       setSavingSpouse(false);
       return;
     }
 
-    setMembers((prev) => [{ ...createMemberPayload.item!, images: [] }, ...prev]);
+    setMembers((prev) => [{ ...result.item, images: [] }, ...prev]);
     setAddSpouseOpen(false);
     setSavingSpouse(false);
-    setFeedback(`配偶 ${createMemberPayload.item.fullName} 已添加`);
+    setFeedback(`配偶 ${result.item.fullName} 已添加`);
   }
 
   return (
@@ -879,8 +672,13 @@ export function MemberManagement({ initialMembers }: Props) {
         onSubmit={handleSubmit}
         onClose={resetForm}
         onFormStateChange={setFormState}
-        onImageFilesChange={onImageFilesChange}
-        onClearSelectedImages={() => setSelectedImageFiles([])}
+        onImageFilesChange={(event) => {
+          const { oversizeNames } = handleImageFilesChange(event);
+          if (oversizeNames.length > 0) {
+            setFeedback(`以下图片超过 20MB，已跳过：${oversizeNames.join("、")}`);
+          }
+        }}
+        onClearSelectedImages={clearSelectedImages}
         onExistingImageClick={(image) => {
           if (!editingMember) {
             return;
