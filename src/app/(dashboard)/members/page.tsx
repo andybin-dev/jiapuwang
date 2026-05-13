@@ -3,6 +3,24 @@ import { MemberManagement } from "@/components/members/member-management";
 
 export default async function MembersPage() {
   const rawMembers = await prisma.familyMember.findMany({
+    include: {
+      materialBindings: {
+        orderBy: {
+          createdAt: "desc",
+        },
+        select: {
+          material: {
+            select: {
+              id: true,
+              fileName: true,
+              fileType: true,
+              fileSize: true,
+              createdAt: true,
+            },
+          },
+        },
+      },
+    },
     orderBy: [{ paternalGeneration: "asc" }, { createdAt: "desc" }],
     take: 50,
   });
@@ -21,6 +39,9 @@ export default async function MembersPage() {
       deathYearMonth: maybeExtended.deathYearMonth ?? null,
       deathCalendar: maybeExtended.deathCalendar ?? null,
       remark: maybeExtended.remark ?? null,
+      images: item.materialBindings
+        .map((binding) => binding.material)
+        .filter((material) => material.fileType.toLowerCase().startsWith("image/")),
     };
   });
 

@@ -1,6 +1,15 @@
 "use client";
 
-import { FormEvent, useMemo, useState, useTransition } from "react";
+import Image from "next/image";
+import { ChangeEvent, FormEvent, useEffect, useMemo, useState, useTransition } from "react";
+
+type MemberImageItem = {
+  id: string;
+  fileName: string;
+  fileType: string;
+  fileSize: number;
+  createdAt: string | Date;
+};
 
 type MemberItem = {
   id: string;
@@ -14,6 +23,7 @@ type MemberItem = {
   address: string | null;
   aliveStatus: "ALIVE" | "DECEASED" | "UNKNOWN";
   paternalGeneration: number | null;
+  images: MemberImageItem[];
 };
 
 type Props = {
@@ -87,6 +97,40 @@ function formatYearMonthWithCalendar(yearMonth: string | null, calendar: "SOLAR"
   return `${yearMonth}（${calendarLabel(calendar)}）`;
 }
 
+function formatDateTime(value: string | Date) {
+  const date = typeof value === "string" ? new Date(value) : value;
+
+  if (Number.isNaN(date.getTime())) {
+    return "未知时间";
+  }
+
+  return date.toLocaleString("zh-CN", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function formatFileSize(bytes: number) {
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function materialFileUrl(materialId: string) {
+  return `/api/materials/${materialId}/file`;
+}
+
+const MAX_UPLOAD_SIZE_BYTES = 20 * 1024 * 1024;
+
 export function MemberManagement({ initialMembers }: Props) {
   const [members, setMembers] = useState(initialMembers);
   const [keyword, setKeyword] = useState("");
@@ -94,7 +138,33 @@ export function MemberManagement({ initialMembers }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [detailMemberId, setDetailMemberId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [selectedImageFiles, setSelectedImageFiles] = useState<File[]>([]);
+  const [activeImage, setActiveImage] = useState<{ memberName: string; image: MemberImageItem } | null>(null);
   const [isPending, startTransition] = useTransition();
+  const editingMember = useMemo(() => {
+    if (!editingId) {
+      return null;
+    }
+
+    return members.find((member) => member.id === editingId) ?? null;
+  }, [editingId, members]);
+
+  const selectedImagePreviews = useMemo(() => {
+    return selectedImageFiles.map((file) => ({
+      name: file.name,
+      size: file.size,
+      lastModified: file.lastModified,
+      url: URL.createObjectURL(file),
+    }));
+  }, [selectedImageFiles]);
+
+  useEffect(() => {
+    return () => {
+      for (const preview of selectedImagePreviews) {
+        URL.revokeObjectURL(preview.url);
+      }
+    };
+  }, [selectedImagePreviews]);
 
   const visibleMembers = useMemo(() => {
     const trimmedKeyword = keyword.trim().toLowerCase();
@@ -115,6 +185,12 @@ export function MemberManagement({ initialMembers }: Props) {
   function resetForm() {
     setEditingId(null);
     setFormState(emptyFormState);
+    setSelectedImageFiles([]);
+
+    const fileInput = document.getElementById("member-image-upload-input") as HTMLInputElement | null;
+    if (fileInput) {
+      fileInput.value = "";
+    }
   }
 
   function fillForEdit(member: MemberItem) {
@@ -122,6 +198,117 @@ export function MemberManagement({ initialMembers }: Props) {
     setFormState(mapMemberToFormState(member));
     setDetailMemberId(null);
     setFeedback(`正在编辑：${member.fullName}`);
+  }
+
+  function onImageFilesChange(event: ChangeEvent<HTMLInputElement>) {
+    const pickedFiles = Array.from(event.target.files ?? []);
+
+    if (pickedFiles.length === 0) {
+      return;
+    }
+
+    const validFiles: File[] = [];
+    const oversizeNames: string[] = [];
+
+    for (const file of pickedFiles) {
+      if (file.size > MAX_UPLOAD_SIZE_BYTES) {
+        oversizeNames.push(file.name);
+        continue;
+      }
+
+      validFiles.push(file);
+    }
+
+    setSelectedImageFiles((prev) => {
+      const merged = [...prev];
+
+      for (const file of validFiles) {
+        const exists = merged.some(
+          (current) =>
+            current.name === file.name &&
+            current.size === file.size &&
+            current.lastModified === file.lastModified
+        );
+
+        if (!exists) {
+          merged.push(file);
+        }
+      }
+
+      return merged;
+    });
+
+    if (oversizeNames.length > 0) {
+      setFeedback(`以下图片超过 20MB，已跳过：${oversizeNames.join("、")}`);
+    }
+
+    event.target.value = "";
+  }
+
+  async function uploadAndBindMemberImages(memberId: string, files: File[]) {
+    const uploadedImages: MemberImageItem[] = [];
+    const failedNames: string[] = [];
+
+    for (const file of files) {
+      const uploadData = new FormData();
+      uploadData.append("file", file);
+
+      const uploadResponse = await fetch("/api/materials/upload", {
+        method: "POST",
+        body: uploadData,
+      });
+
+      const uploadPayload = (await uploadResponse.json().catch(() => null)) as
+        | {
+            item?: MemberImageItem;
+            message?: string;
+          }
+        | null;
+
+      if (!uploadResponse.ok || !uploadPayload?.item) {
+        failedNames.push(file.name);
+        continue;
+      }
+
+      const bindResponse = await fetch(`/api/materials/${uploadPayload.item.id}/bind-member`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          memberId,
+          note: "成员信息图片",
+        }),
+      });
+
+      if (!bindResponse.ok) {
+        await fetch(`/api/materials/${uploadPayload.item.id}`, {
+          method: "DELETE",
+        }).catch(() => null);
+        failedNames.push(file.name);
+        continue;
+      }
+
+      uploadedImages.push(uploadPayload.item);
+    }
+
+    if (uploadedImages.length > 0) {
+      setMembers((prev) =>
+        prev.map((member) =>
+          member.id === memberId
+            ? {
+                ...member,
+                images: [...uploadedImages, ...member.images],
+              }
+            : member
+        )
+      );
+    }
+
+    return {
+      uploadedCount: uploadedImages.length,
+      failedNames,
+    };
   }
 
   const detailMember = useMemo(() => {
@@ -177,13 +364,38 @@ export function MemberManagement({ initialMembers }: Props) {
         return;
       }
 
+      const targetMemberId = editingId ?? data.item.id;
+
       if (editingId) {
-        setMembers((prev) => prev.map((member) => (member.id === editingId ? data.item! : member)));
-        setFeedback("成员信息已更新。");
+        setMembers((prev) =>
+          prev.map((member) =>
+            member.id === editingId
+              ? {
+                  ...data.item!,
+                  images: member.images,
+                }
+              : member
+          )
+        );
       } else {
-        setMembers((prev) => [data.item!, ...prev]);
-        setFeedback("成员已新增。");
+        setMembers((prev) => [{ ...data.item!, images: [] }, ...prev]);
       }
+
+      let nextFeedback = editingId ? "成员信息已更新。" : "成员已新增。";
+
+      if (selectedImageFiles.length > 0) {
+        const result = await uploadAndBindMemberImages(targetMemberId, selectedImageFiles);
+
+        if (result.uploadedCount > 0) {
+          nextFeedback += ` 已上传 ${result.uploadedCount} 张图片。`;
+        }
+
+        if (result.failedNames.length > 0) {
+          nextFeedback += ` ${result.failedNames.length} 张上传失败：${result.failedNames.join("、")}`;
+        }
+      }
+
+      setFeedback(nextFeedback);
 
       resetForm();
     });
@@ -249,9 +461,50 @@ export function MemberManagement({ initialMembers }: Props) {
 
       if (detailMemberId === member.id) {
         setDetailMemberId(null);
+        setActiveImage(null);
       }
 
       setFeedback("成员已删除。若存在关联关系或资料绑定，已一并清理。");
+    });
+  }
+
+  function handleDeleteImage(image: MemberImageItem, memberId: string, memberName: string) {
+    const confirmed = window.confirm(`确认解绑图片 ${image.fileName} 吗？\n原图片文件会保留。`);
+
+    if (!confirmed) {
+      return;
+    }
+
+    setFeedback(null);
+
+    startTransition(async () => {
+      const response = await fetch(`/api/materials/${image.id}/unbind-member`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ memberId }),
+      });
+
+      const payload = (await response.json().catch(() => null)) as { message?: string } | null;
+
+      if (!response.ok) {
+        setFeedback(payload?.message ?? "解绑图片失败，请稍后重试。");
+        return;
+      }
+
+      setMembers((prev) =>
+        prev.map((member) => ({
+          ...member,
+          images: member.images.filter((item) => item.id !== image.id),
+        }))
+      );
+
+      if (activeImage?.image.id === image.id) {
+        setActiveImage(null);
+      }
+
+      setFeedback(`已解绑 ${memberName} 的图片：${image.fileName}`);
     });
   }
 
@@ -373,6 +626,13 @@ export function MemberManagement({ initialMembers }: Props) {
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setDetailMemberId(member.id)}
+                            className="rounded-xl border border-[color:var(--border)] px-3 py-2 text-xs text-[color:var(--foreground)]"
+                          >
+                            详情
+                          </button>
                           <button
                             type="button"
                             onClick={() => fillForEdit(member)}
@@ -551,6 +811,101 @@ export function MemberManagement({ initialMembers }: Props) {
               />
             </label>
 
+            <div className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-4">
+              <p className="text-sm text-[color:var(--muted)]">成员图片（支持多张）</p>
+              <input
+                id="member-image-upload-input"
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={onImageFilesChange}
+                className="mt-2 block w-full rounded-2xl border border-[color:var(--border)] bg-white px-3 py-3 text-sm"
+              />
+
+              {selectedImageFiles.length > 0 ? (
+                <>
+                  <div className="mt-2 flex items-center justify-between gap-3">
+                    <p className="text-xs text-[color:var(--muted)]">已选择 {selectedImageFiles.length} 张图片，将在保存成员后自动上传并绑定。</p>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedImageFiles([])}
+                      className="rounded-lg border border-[color:var(--border)] px-2 py-1 text-[11px] text-[color:var(--muted)]"
+                    >
+                      清空待上传
+                    </button>
+                  </div>
+                  <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+                    {selectedImagePreviews.map((preview) => (
+                      <div
+                        key={`${preview.name}-${preview.size}-${preview.lastModified}`}
+                        className="overflow-hidden rounded-xl border border-[color:var(--border)] bg-white"
+                      >
+                        <div className="relative aspect-square w-full bg-[color:var(--surface)]">
+                          <Image
+                            src={preview.url}
+                            alt={preview.name}
+                            fill
+                            unoptimized
+                            className="object-cover"
+                          />
+                        </div>
+                        <div className="px-2 py-2">
+                          <p className="truncate text-xs text-[color:var(--foreground)]">{preview.name}</p>
+                          <p className="mt-1 text-[11px] text-[color:var(--muted)]">{formatFileSize(preview.size)}</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <p className="mt-2 text-xs text-[color:var(--muted)]">支持 JPG、PNG、WEBP 等常见图片格式。</p>
+              )}
+
+              {editingMember ? (
+                <div className="mt-3 rounded-xl border border-[color:var(--border)] bg-white p-3">
+                  <p className="text-xs text-[color:var(--muted)]">当前成员已绑定 {editingMember.images.length} 张图片</p>
+                  {editingMember.images.length === 0 ? (
+                    <p className="mt-2 text-xs text-[color:var(--muted)]">暂无已绑定图片。</p>
+                  ) : (
+                    <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {editingMember.images.map((image) => (
+                        <div
+                          key={image.id}
+                          className="overflow-hidden rounded-lg border border-[color:var(--border)] bg-[color:var(--surface)]"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setActiveImage({ memberName: editingMember.fullName, image })}
+                            className="group block w-full text-left"
+                          >
+                            <div className="relative aspect-square w-full">
+                              <Image
+                                src={materialFileUrl(image.id)}
+                                alt={image.fileName}
+                                fill
+                                unoptimized
+                                className="object-cover transition duration-200 group-hover:scale-105"
+                              />
+                            </div>
+                          </button>
+                          <div className="flex items-center justify-between gap-2 px-2 py-1">
+                            <p className="truncate text-[11px] text-[color:var(--muted)]">{image.fileName}</p>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteImage(image, editingMember.id, editingMember.fullName)}
+                              className="rounded-md border border-red-200 px-2 py-0.5 text-[10px] text-red-600"
+                            >
+                              解绑
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : null}
+            </div>
+
             <div className="flex gap-3">
               <button
                 type="submit"
@@ -580,8 +935,8 @@ export function MemberManagement({ initialMembers }: Props) {
       </div>
 
       {detailMember ? (
-        <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/35 p-3 sm:hidden">
-          <div className="w-full max-w-xl rounded-3xl border border-[color:var(--border)] bg-white p-5">
+        <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/35 p-3 sm:items-center">
+          <div className="w-full max-w-2xl rounded-3xl border border-[color:var(--border)] bg-white p-5 sm:max-h-[88vh] sm:overflow-y-auto">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h4 className="text-xl font-[family-name:var(--font-serif)]">{detailMember.fullName}</h4>
@@ -591,7 +946,10 @@ export function MemberManagement({ initialMembers }: Props) {
               </div>
               <button
                 type="button"
-                onClick={() => setDetailMemberId(null)}
+                onClick={() => {
+                  setDetailMemberId(null);
+                  setActiveImage(null);
+                }}
                 className="rounded-xl border border-[color:var(--border)] px-3 py-1 text-xs"
               >
                 关闭
@@ -603,6 +961,48 @@ export function MemberManagement({ initialMembers }: Props) {
               <p>去世：{formatYearMonthWithCalendar(detailMember.deathYearMonth, detailMember.deathCalendar)}</p>
               <p>地址：{detailMember.address ?? "未填写"}</p>
               <p>备注：{detailMember.remark ?? "-"}</p>
+            </div>
+
+            <div className="mt-4 rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-4">
+              <p className="text-xs tracking-[0.2em] text-[color:var(--muted)]">图片资料</p>
+              {detailMember.images.length === 0 ? (
+                <p className="mt-2 text-sm text-[color:var(--muted)]">暂无图片资料。</p>
+              ) : (
+                <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+                  {detailMember.images.map((image) => (
+                    <div
+                      key={image.id}
+                      className="overflow-hidden rounded-xl border border-[color:var(--border)] bg-white"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setActiveImage({ memberName: detailMember.fullName, image })}
+                        className="group block w-full text-left"
+                      >
+                        <div className="relative aspect-square w-full bg-[color:var(--surface)]">
+                          <Image
+                            src={materialFileUrl(image.id)}
+                            alt={image.fileName}
+                            fill
+                            unoptimized
+                            className="object-cover transition duration-200 group-hover:scale-105"
+                          />
+                        </div>
+                      </button>
+                      <div className="flex items-center justify-between gap-2 px-2 py-2">
+                        <p className="truncate text-xs text-[color:var(--muted)]">{image.fileName}</p>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteImage(image, detailMember.id, detailMember.fullName)}
+                          className="rounded-md border border-red-200 px-2 py-0.5 text-[10px] text-red-600"
+                        >
+                          解绑
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="mt-4 flex gap-2">
@@ -620,6 +1020,49 @@ export function MemberManagement({ initialMembers }: Props) {
               >
                 删除成员
               </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {activeImage ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3">
+          <div className="w-full max-w-4xl rounded-3xl border border-[color:var(--border)] bg-white p-4 sm:p-6">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h4 className="text-lg font-semibold text-[color:var(--foreground)]">{activeImage.image.fileName}</h4>
+                <p className="mt-1 text-xs text-[color:var(--muted)]">
+                  {activeImage.memberName} · {formatDateTime(activeImage.image.createdAt)} · {formatFileSize(activeImage.image.fileSize)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveImage(null)}
+                className="rounded-xl border border-[color:var(--border)] px-3 py-1 text-xs"
+              >
+                关闭
+              </button>
+            </div>
+
+            <div className="relative mt-4 h-[55vh] w-full overflow-hidden rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)]">
+              <Image
+                src={materialFileUrl(activeImage.image.id)}
+                alt={activeImage.image.fileName}
+                fill
+                unoptimized
+                className="object-contain"
+              />
+            </div>
+
+            <div className="mt-4 flex justify-end">
+              <a
+                href={materialFileUrl(activeImage.image.id)}
+                target="_blank"
+                rel="noreferrer"
+                className="rounded-xl border border-[color:var(--border)] px-3 py-2 text-xs text-[color:var(--foreground)]"
+              >
+                新窗口查看原图
+              </a>
             </div>
           </div>
         </div>
