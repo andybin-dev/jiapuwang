@@ -105,7 +105,7 @@ function buildTreeHierarchy(treeData: TreeApiResponse | null): CollapsibleTreeNo
 
   const nodesById = new Map(treeData.nodes.map((item) => [item.id, item]));
   const childrenByParent = new Map<string, string[]>();
-  const spouseChildrenByMember = new Map<string, Set<string>>();
+  const spousesByMember = new Map<string, string[]>();
 
   const parentEdges = treeData.edges.filter((edge) => edge.relationType === "FATHER_OF" || edge.relationType === "MOTHER_OF");
   const spouseEdges = treeData.edges.filter((edge) => edge.relationType === "SPOUSE_OF");
@@ -118,53 +118,16 @@ function buildTreeHierarchy(treeData: TreeApiResponse | null): CollapsibleTreeNo
     childrenByParent.get(edge.source)?.push(edge.target);
   }
 
-  const backboneMemberIds = new Set<string>();
-  const queue = [treeData.rootId];
-
-  while (queue.length > 0) {
-    const current = queue.shift();
-    if (!current || backboneMemberIds.has(current)) {
-      continue;
-    }
-
-    backboneMemberIds.add(current);
-
-    for (const childId of childrenByParent.get(current) ?? []) {
-      if (!backboneMemberIds.has(childId)) {
-        queue.push(childId);
-      }
-    }
-  }
-
-  function attachSpouse(backboneId: string, spouseId: string) {
-    if (!spouseChildrenByMember.has(backboneId)) {
-      spouseChildrenByMember.set(backboneId, new Set<string>());
-    }
-
-    spouseChildrenByMember.get(backboneId)!.add(spouseId);
-  }
-
   for (const edge of spouseEdges) {
-    const sourceInBackbone = backboneMemberIds.has(edge.source);
-    const targetInBackbone = backboneMemberIds.has(edge.target);
-
-    if (sourceInBackbone && !targetInBackbone) {
-      attachSpouse(edge.source, edge.target);
-      continue;
+    if (!spousesByMember.has(edge.source)) {
+      spousesByMember.set(edge.source, []);
     }
+    spousesByMember.get(edge.source)?.push(edge.target);
 
-    if (targetInBackbone && !sourceInBackbone) {
-      attachSpouse(edge.target, edge.source);
-      continue;
+    if (!spousesByMember.has(edge.target)) {
+      spousesByMember.set(edge.target, []);
     }
-
-    if (sourceInBackbone && targetInBackbone) {
-      continue;
-    }
-
-    // Fallback: if for some reason neither endpoint is reachable from root via parent edges,
-    // still attach one direction so the spouse node is visible.
-    attachSpouse(edge.source, edge.target);
+    spousesByMember.get(edge.target)?.push(edge.source);
   }
 
   const visited = new Set<string>();
@@ -187,13 +150,7 @@ function buildTreeHierarchy(treeData: TreeApiResponse | null): CollapsibleTreeNo
     const death = node.deathYearMonth ?? (node.aliveStatus === "ALIVE" ? "在世" : "逝世未知");
     const spouses = node.summary.spouseNames.length > 0 ? node.summary.spouseNames.join("、") : "无";
 
-    const spouseChildren = [...(spouseChildrenByMember.get(id) ?? new Set<string>())].map((spouseId) =>
-      buildNode(spouseId, "SPOUSE"),
-    );
-    const children = [
-      ...(childrenByParent.get(id) ?? []).map((childId) => buildNode(childId, "MEMBER")),
-      ...spouseChildren,
-    ];
+    const children = (childrenByParent.get(id) ?? []).map((childId) => buildNode(childId, "MEMBER"));
 
     return {
       name: node.fullName,
@@ -225,77 +182,115 @@ function renderTreeNode(
   const enhancedNodeDatum = nodeDatum as CollapsibleTreeNode;
   const memberId = nodeDatum.attributes?.memberId as string | undefined;
   const nodeKind = nodeDatum.attributes?.nodeKind as MemberNodeKind | undefined;
+  const spouses = nodeDatum.attributes?.spouses as string | undefined;
   const hasChildren = Number(nodeDatum.attributes?.childrenCount ?? 0) > 0;
   const isCollapsed = Boolean(enhancedNodeDatum.collapsed);
+
+  const spouseNames = spouses && spouses !== "无" ? spouses.split("、") : [];
+
   return (
-    <g
-      onClick={() => {
-        if (memberId && onSelectNode) {
-          onSelectNode(memberId);
-        }
-      }}
-      style={{ cursor: memberId ? 'pointer' : 'default' }}
-    >
-      <rect
-        x={-32}
-        y={-58}
-        width={64}
-        height={116}
-        rx={12}
-        ry={12}
-        fill={nodeKind === "SPOUSE" ? "#fff7ed" : "#fff"}
-        stroke={nodeKind === "SPOUSE" ? "#f59e0b" : "#8b4513"}
-        strokeWidth={1.2}
-      />
-      <foreignObject x={-30} y={-56} width={60} height={110}>
-        <div
-          style={{
-            width: "100%",
-            height: "100%",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            textAlign: "center",
-            padding: "0 2px",
-            boxSizing: "border-box",
-            fontFamily: "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
-            fontSize: 14,
-            fontWeight: 700,
-            color: "#1f1f1f",
-            lineHeight: 1.1,
-            writingMode: "vertical-rl",
-            textOrientation: "upright",
-            whiteSpace: "nowrap",
-          }}
-        >
-          {nodeDatum.name}
-        </div>
-      </foreignObject>
-      {hasChildren ? (
-        <g
-          transform="translate(-11,44)"
-          onClick={(event) => {
-            event.stopPropagation();
-            if (memberId && onToggleNode) {
-              onToggleNode(memberId);
-            }
-          }}
-          style={{ cursor: "pointer" }}
-        >
-          <rect x={0} y={0} width={24} height={24} rx={8} ry={8} fill="#f8fafc" stroke="#cbd5e1" strokeWidth={1} />
-          <text
-            x={12}
-            y={15}
-            textAnchor="middle"
-            fontSize={12}
-            fontWeight={700}
-            fill="#1f2937"
-            style={{ userSelect: "none" }}
+    <g>
+      {/* Main member node */}
+      <g
+        onClick={() => {
+          if (memberId && onSelectNode) {
+            onSelectNode(memberId);
+          }
+        }}
+        style={{ cursor: memberId ? 'pointer' : 'default' }}
+      >
+        <rect
+          x={-32}
+          y={-58}
+          width={64}
+          height={116}
+          rx={12}
+          ry={12}
+          fill={nodeKind === "SPOUSE" ? "#fff7ed" : "#fff"}
+          stroke={nodeKind === "SPOUSE" ? "#f59e0b" : "#8b4513"}
+          strokeWidth={1.2}
+        />
+        <foreignObject x={-30} y={-56} width={60} height={110}>
+          <div
+            style={{
+              width: "100%",
+              height: "100%",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              textAlign: "center",
+              padding: "0 2px",
+              boxSizing: "border-box",
+              fontFamily: "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+              fontSize: 14,
+              fontWeight: 700,
+              color: "#1f1f1f",
+              lineHeight: 1.1,
+              writingMode: "vertical-rl",
+              textOrientation: "upright",
+              whiteSpace: "nowrap",
+            }}
           >
-            {isCollapsed ? "+" : "-"}
-          </text>
+            {nodeDatum.name}
+          </div>
+        </foreignObject>
+        {hasChildren ? (
+          <g
+            transform="translate(-11,44)"
+            onClick={(event) => {
+              event.stopPropagation();
+              if (memberId && onToggleNode) {
+                onToggleNode(memberId);
+              }
+            }}
+            style={{ cursor: "pointer" }}
+          >
+            <rect x={0} y={0} width={24} height={24} rx={8} ry={8} fill="#f8fafc" stroke="#cbd5e1" strokeWidth={1} />
+            <text
+              x={12}
+              y={15}
+              textAnchor="middle"
+              fontSize={12}
+              fontWeight={700}
+              fill="#1f2937"
+              style={{ userSelect: "none" }}
+            >
+              {isCollapsed ? "+" : "-"}
+            </text>
+          </g>
+        ) : null}
+      </g>
+
+      {/* Spouse nodes */}
+      {spouseNames.map((spouseName, index) => (
+        <g key={spouseName} transform={`translate(${80 + index * 70}, 0)`}>
+          <rect x={-32} y={-46} width={64} height={92} rx={12} ry={12} fill="#fff7ed" stroke="#f59e0b" strokeWidth={1.2} />
+          <foreignObject x={-30} y={-44} width={60} height={86}>
+            <div
+              style={{
+                width: "100%",
+                height: "100%",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                textAlign: "center",
+                padding: "0 2px",
+                boxSizing: "border-box",
+                fontFamily: "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+                fontSize: 12,
+                fontWeight: 600,
+                color: "#92400e",
+                lineHeight: 1.1,
+                writingMode: "vertical-rl",
+                textOrientation: "upright",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {spouseName}
+            </div>
+          </foreignObject>
         </g>
-      ) : null}
+      ))}
     </g>
   );
 }
@@ -795,7 +790,7 @@ function GenealogyTreeInner() {
                   collapsible={false}
                   zoomable
                   draggable
-                  nodeSize={{ x: 70, y: 134 }}
+                  nodeSize={{ x: 150, y: 134 }}
                   separation={{ siblings: 1.2, nonSiblings: 2 }}
                   pathFunc="step"
                   renderCustomNodeElement={(props) =>
