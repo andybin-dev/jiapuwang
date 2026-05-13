@@ -40,6 +40,7 @@
   --name family-genealogy-site \
   -p 3000:3000 \
   -e AUTH_SECRET="your-strong-secret" \
+  -e AUTH_COOKIE_SECURE="false" \
   -e DATA_DIR=/app/data \
   -e DB_FILE_PATH=/app/data/dev.db \
   -e UPLOAD_DIR=/app/data/uploads \
@@ -64,6 +65,7 @@
 4. 其他可选
 - PORT：默认 `3000`。
 - SEED_ADMIN_USERNAME / SEED_ADMIN_PASSWORD：种子管理员账号密码。
+- AUTH_COOKIE_SECURE：是否给登录 Cookie 添加 Secure 标记（默认自动按请求协议判断；若通过局域网 IP 使用 http 访问，可设置为 `false`）。
 
 ## 备份与部署
 

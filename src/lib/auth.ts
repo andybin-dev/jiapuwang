@@ -22,6 +22,36 @@ function getAuthSecret() {
   return new TextEncoder().encode(secret);
 }
 
+function parseOptionalBoolean(value: string | undefined) {
+  if (value == null) return undefined;
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "") return undefined;
+  if (["1", "true", "yes", "y", "on"].includes(normalized)) return true;
+  if (["0", "false", "no", "n", "off"].includes(normalized)) return false;
+  throw new Error(`Invalid boolean value: ${value}`);
+}
+
+function isHttpsRequest(request: NextRequest) {
+  const forwardedProto = request.headers.get("x-forwarded-proto");
+  if (forwardedProto) {
+    return forwardedProto.split(",")[0]?.trim().toLowerCase() === "https";
+  }
+
+  const forwarded = request.headers.get("forwarded");
+  if (forwarded) {
+    // Example: Forwarded: for=192.0.2.60;proto=https;by=203.0.113.43
+    return forwarded.toLowerCase().includes("proto=https");
+  }
+
+  return request.nextUrl.protocol === "https:";
+}
+
+function getCookieSecure(request: NextRequest) {
+  const envOverride = parseOptionalBoolean(process.env.AUTH_COOKIE_SECURE);
+  if (typeof envOverride === "boolean") return envOverride;
+  return isHttpsRequest(request);
+}
+
 async function verifyToken(token?: string) {
   if (!token) {
     return null;
@@ -77,23 +107,27 @@ export async function requireAdminSession() {
   return session;
 }
 
-export async function setSessionCookie(response: NextResponse, session: AdminSession) {
+export async function setSessionCookie(
+  request: NextRequest,
+  response: NextResponse,
+  session: AdminSession,
+) {
   const token = await createSessionToken(session);
 
   response.cookies.set(AUTH_COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: getCookieSecure(request),
     path: "/",
     maxAge: SESSION_DURATION_SECONDS,
   });
 }
 
-export function clearSessionCookie(response: NextResponse) {
+export function clearSessionCookie(request: NextRequest, response: NextResponse) {
   response.cookies.set(AUTH_COOKIE_NAME, "", {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: getCookieSecure(request),
     path: "/",
     maxAge: 0,
   });

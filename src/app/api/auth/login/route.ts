@@ -56,7 +56,7 @@ export async function POST(request: NextRequest) {
     },
   });
 
-  await setSessionCookie(response, {
+  await setSessionCookie(request, response, {
     adminId: admin.id,
     username: admin.username,
     role: "ADMIN",

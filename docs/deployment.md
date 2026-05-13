@@ -65,6 +65,7 @@
 - PORT：服务端口（默认 3000）
 - SEED_ADMIN_USERNAME：种子管理员用户名（默认 admin）
 - SEED_ADMIN_PASSWORD：种子管理员密码（默认 ChangeMe123!）
+- AUTH_COOKIE_SECURE：是否强制设置登录 Cookie 为 Secure（默认按请求协议自动判断；如通过局域网 IP 以 http 访问，可设为 `false`；如在反代/HTTPS 场景下协议识别不正确，可设为 `true`）
 
 ## 5. 常见运维操作
 
@@ -79,6 +80,24 @@
 3. 检查构建状态
 - 运行：pnpm lint
 - 运行：pnpm build
+
+## 5.1 常见问题（FAQ）
+
+### 1) 使用局域网 IP 访问无法登录，但 localhost 正常
+
+现象：在 `http://localhost:3000` 登录正常，但改用 `http://<局域网IP>:3000` 访问时，登录后仍会被跳回 `/login` 或提示未登录。
+
+原因：浏览器会拒绝在 HTTP 连接下写入带 `Secure` 标记的 Cookie（某些浏览器对 `localhost` 有特殊处理，因此表现为 localhost 正常、IP 不正常）。
+
+解决：
+
+1. 局域网 **HTTP** 访问时，显式关闭 Secure Cookie：
+- Compose：`AUTH_COOKIE_SECURE=false docker compose up -d --build`
+- 直接运行：在 `docker run` 增加 `-e AUTH_COOKIE_SECURE="false"`
+
+2. 如果你通过 **HTTPS 反向代理** 对外访问，但容器内是 HTTP：
+- 确保反代传递 `X-Forwarded-Proto: https`（或标准 `Forwarded: proto=https`）
+- 若协议识别仍不稳定，可显式设置：`AUTH_COOKIE_SECURE=true`
 
 ## 6. 生产建议
 

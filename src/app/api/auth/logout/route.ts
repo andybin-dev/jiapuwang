@@ -9,7 +9,7 @@ export async function POST(request: NextRequest) {
   const session = await getSessionFromRequest(request);
   const response = NextResponse.redirect(new URL("/login", request.url));
 
-  clearSessionCookie(response);
+  clearSessionCookie(request, response);
 
   if (session) {
     await logAdminAction({

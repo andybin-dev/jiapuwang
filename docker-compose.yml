@@ -10,6 +10,7 @@ services:
       NODE_ENV: production
       PORT: "3000"
       AUTH_SECRET: ${AUTH_SECRET:-replace-with-a-long-random-string}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-}
       DATA_DIR: /app/data
       DB_FILE_PATH: /app/data/dev.db
       UPLOAD_DIR: /app/data/uploads
