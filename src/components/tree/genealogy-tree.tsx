@@ -2,7 +2,7 @@
 
 import "@xyflow/react/dist/style.css";
 
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
   Controls,
@@ -14,6 +14,9 @@ import {
   ReactFlow,
   ReactFlowProvider,
 } from "@xyflow/react";
+import { AddChildDialog, AddSpouseDialog, ChildFormState, SpouseFormState } from "@/components/members/relation-dialogs";
+import { MemberDetailModal } from "@/components/members/member-detail-modal";
+import { MemberFormModal, MemberFormState } from "@/components/members/member-form-modal";
 
 type TreeNodeData = {
   label?: string;
@@ -27,6 +30,12 @@ type TreeNodeData = {
   address: string | null;
   remark: string | null;
   aliveStatus: "ALIVE" | "DECEASED" | "UNKNOWN";
+  images: Array<{
+    id: string;
+    fileName: string;
+    fileSize: number;
+    createdAt: string | Date;
+  }>;
   summary: {
     fatherName: string | null;
     motherName: string | null;
@@ -56,6 +65,12 @@ type TreeApiResponse = {
       spouseNames: string[];
       childrenCount: number;
     };
+    images: Array<{
+      id: string;
+      fileName: string;
+      fileSize: number;
+      createdAt: string | Date;
+    }>;
   }>;
   edges: Array<{
     id: string;
@@ -72,31 +87,6 @@ type RootResponse = {
     paternalGeneration: number | null;
     createdAt: string;
   } | null;
-};
-
-type EditFormState = {
-  fullName: string;
-  gender: "MALE" | "FEMALE" | "UNKNOWN";
-  aliveStatus: "ALIVE" | "DECEASED" | "UNKNOWN";
-  birthYearMonth: string;
-  birthCalendar: "SOLAR" | "LUNAR";
-  deathYearMonth: string;
-  deathCalendar: "SOLAR" | "LUNAR";
-  address: string;
-  remark: string;
-};
-
-type ChildFormState = {
-  fullName: string;
-  gender: "MALE" | "FEMALE" | "UNKNOWN";
-  birthYearMonth: string;
-  relationType: "FATHER_OF" | "MOTHER_OF";
-};
-
-type SpouseFormState = {
-  fullName: string;
-  gender: "MALE" | "FEMALE" | "UNKNOWN";
-  birthYearMonth: string;
 };
 
 function genderLabel(value: TreeNodeData["gender"]) {
@@ -183,6 +173,7 @@ function layoutTreeNodes(rawNodes: TreeApiResponse["nodes"], rawEdges: TreeApiRe
         address: node.address,
         remark: node.remark,
         aliveStatus: node.aliveStatus,
+        images: node.images,
         summary: node.summary,
       },
       style: {
@@ -234,8 +225,9 @@ function GenealogyTreeInner() {
   const [reloadToken, setReloadToken] = useState(0);
 
   const [editOpen, setEditOpen] = useState(false);
-  const [editForm, setEditForm] = useState<EditFormState | null>(null);
+  const [editForm, setEditForm] = useState<MemberFormState | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [selectedImageFiles, setSelectedImageFiles] = useState<File[]>([]);
 
   const [addChildOpen, setAddChildOpen] = useState(false);
   const [childForm, setChildForm] = useState<ChildFormState>({
@@ -253,6 +245,15 @@ function GenealogyTreeInner() {
   });
   const [savingSpouse, setSavingSpouse] = useState(false);
 
+  const selectedImagePreviews = useMemo(() => {
+    return selectedImageFiles.map((file) => ({
+      name: file.name,
+      size: file.size,
+      lastModified: file.lastModified,
+      url: URL.createObjectURL(file),
+    }));
+  }, [selectedImageFiles]);
+
   useEffect(() => {
     function syncFullscreenState() {
       setIsFullscreen(document.fullscreenElement === treeSectionRef.current);
@@ -264,6 +265,14 @@ function GenealogyTreeInner() {
       document.removeEventListener("fullscreenchange", syncFullscreenState);
     };
   }, []);
+
+  useEffect(() => {
+    return () => {
+      for (const preview of selectedImagePreviews) {
+        URL.revokeObjectURL(preview.url);
+      }
+    };
+  }, [selectedImagePreviews]);
 
   useEffect(() => {
     let active = true;
@@ -391,11 +400,97 @@ function GenealogyTreeInner() {
       birthYearMonth: selectedNode.birthYearMonth ?? "",
       birthCalendar: selectedNode.birthCalendar ?? "SOLAR",
       deathYearMonth: selectedNode.deathYearMonth ?? "",
-      deathCalendar: selectedNode.deathCalendar ?? "SOLAR",
+      deathCalendar: selectedNode.deathCalendar ?? "",
       address: selectedNode.address ?? "",
       remark: selectedNode.remark ?? "",
+      paternalGeneration: selectedNode.paternalGeneration == null ? "" : String(selectedNode.paternalGeneration),
     });
+    setSelectedImageFiles([]);
     setEditOpen(true);
+  }
+
+  function onImageFilesChange(event: ChangeEvent<HTMLInputElement>) {
+    const pickedFiles = Array.from(event.target.files ?? []);
+
+    if (pickedFiles.length === 0) {
+      return;
+    }
+
+    const maxUploadSizeBytes = 20 * 1024 * 1024;
+    const validFiles: File[] = [];
+    const oversizeNames: string[] = [];
+
+    for (const file of pickedFiles) {
+      if (file.size > maxUploadSizeBytes) {
+        oversizeNames.push(file.name);
+        continue;
+      }
+      validFiles.push(file);
+    }
+
+    setSelectedImageFiles((prev) => {
+      const merged = [...prev];
+
+      for (const file of validFiles) {
+        const exists = merged.some(
+          (current) =>
+            current.name === file.name &&
+            current.size === file.size &&
+            current.lastModified === file.lastModified
+        );
+
+        if (!exists) {
+          merged.push(file);
+        }
+      }
+
+      return merged;
+    });
+
+    if (oversizeNames.length > 0) {
+      setPanelMessage(`以下图片超过 20MB，已跳过：${oversizeNames.join("、")}`);
+    }
+
+    event.target.value = "";
+  }
+
+  async function uploadAndBindNodeImages(memberId: string, files: File[]) {
+    let uploadedCount = 0;
+    const failedNames: string[] = [];
+
+    for (const file of files) {
+      const uploadData = new FormData();
+      uploadData.append("file", file);
+
+      const uploadResponse = await fetch("/api/materials/upload", {
+        method: "POST",
+        body: uploadData,
+      });
+
+      const uploadPayload = (await uploadResponse.json().catch(() => null)) as { item?: { id: string }; message?: string } | null;
+
+      if (!uploadResponse.ok || !uploadPayload?.item) {
+        failedNames.push(file.name);
+        continue;
+      }
+
+      const bindResponse = await fetch(`/api/materials/${uploadPayload.item.id}/bind-member`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ memberId, note: "成员信息图片" }),
+      });
+
+      if (!bindResponse.ok) {
+        failedNames.push(file.name);
+        continue;
+      }
+
+      uploadedCount += 1;
+    }
+
+    return { uploadedCount, failedNames };
   }
 
   function openAddChildDialog() {
@@ -445,7 +540,10 @@ function GenealogyTreeInner() {
       headers: {
         "Content-Type": "application/json",
       },
-      body: JSON.stringify(editForm),
+      body: JSON.stringify({
+        ...editForm,
+        deathCalendar: editForm.deathCalendar || null,
+      }),
     });
 
     const payload = (await response.json().catch(() => null)) as {
@@ -466,9 +564,51 @@ function GenealogyTreeInner() {
       return;
     }
 
+    let nextMessage = `成员 ${payload?.item?.fullName ?? ""} 已更新`;
+
+    if (selectedImageFiles.length > 0) {
+      const result = await uploadAndBindNodeImages(selectedNode.id, selectedImageFiles);
+      if (result.uploadedCount > 0) {
+        nextMessage += `，已上传 ${result.uploadedCount} 张图片`;
+      }
+      if (result.failedNames.length > 0) {
+        nextMessage += `，${result.failedNames.length} 张上传失败：${result.failedNames.join("、")}`;
+      }
+    }
+
     setEditOpen(false);
+    setSelectedImageFiles([]);
     setSavingEdit(false);
-    setPanelMessage(`成员 ${payload?.item?.fullName ?? ""} 已更新`);
+    setPanelMessage(nextMessage);
+    await refreshSubtree();
+  }
+
+  async function handleUnbindImageFromSelectedNode(image: { id: string; fileName: string }) {
+    if (!selectedNode) {
+      return;
+    }
+
+    const confirmed = window.confirm(`确认解绑图片 ${image.fileName} 吗？\n原图片文件会保留。`);
+    if (!confirmed) {
+      return;
+    }
+
+    const response = await fetch(`/api/materials/${image.id}/unbind-member`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ memberId: selectedNode.id }),
+    });
+
+    const payload = (await response.json().catch(() => null)) as { message?: string } | null;
+
+    if (!response.ok) {
+      setPanelMessage(payload?.message ?? "解绑图片失败");
+      return;
+    }
+
+    setPanelMessage(`已解绑图片：${image.fileName}`);
     await refreshSubtree();
   }
 
@@ -693,366 +833,97 @@ function GenealogyTreeInner() {
         </div>
       </div>
 
-      {showNodeDetail && selectedNode ? (
-        <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/35 p-3 sm:items-center">
-          <div className="w-full max-w-lg rounded-3xl border border-[color:var(--border)] bg-white p-5">
-            <div className="flex items-start justify-between">
-              <div>
-                <h4 className="font-[family-name:var(--font-serif)] text-2xl">{selectedNode.fullName}</h4>
-                <p className="mt-1 text-sm text-[color:var(--muted)]">
-                  {genderLabel(selectedNode.gender)} · {aliveStatusLabel(selectedNode.aliveStatus)}
-                </p>
-              </div>
+      <MemberDetailModal
+        open={showNodeDetail && Boolean(selectedNode)}
+        member={selectedNode}
+        onClose={() => setShowNodeDetail(false)}
+        actions={
+          selectedNode ? (
+            <>
               <button
                 type="button"
-                onClick={() => setShowNodeDetail(false)}
-                className="text-lg text-[color:var(--muted)] hover:text-[color:var(--text)]"
+                onClick={() => {
+                  openEditDialog();
+                  setShowNodeDetail(false);
+                }}
+                className="rounded-xl border border-[color:var(--border)] px-3 py-2 text-xs"
               >
-                ✕
+                编辑成员
               </button>
-            </div>
+              <button
+                type="button"
+                onClick={() => {
+                  openAddChildDialog();
+                  setShowNodeDetail(false);
+                }}
+                className="rounded-xl bg-[color:var(--accent)] px-3 py-2 text-xs text-white"
+              >
+                添加子女
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  openAddSpouseDialog();
+                  setShowNodeDetail(false);
+                }}
+                className="rounded-xl bg-[color:var(--accent-strong)] px-3 py-2 text-xs text-white"
+              >
+                添加配偶
+              </button>
+            </>
+          ) : null
+        }
+      />
 
-            <div className="mt-4 space-y-3">
-              <div className="grid gap-2 rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-3">
-                <p className="text-sm">父系代际：{selectedNode.paternalGeneration ?? "未定"}</p>
-                <p className="text-sm">出生年月：{selectedNode.birthYearMonth ?? "未填"}
-                  {selectedNode.birthCalendar ? ` (${selectedNode.birthCalendar === "SOLAR" ? "公历" : "农历"})` : ""}</p>
-                <p className="text-sm">去世时间：{selectedNode.deathYearMonth ?? "未填"}
-                  {selectedNode.deathCalendar ? ` (${selectedNode.deathCalendar === "SOLAR" ? "公历" : "农历"})` : ""}</p>
-                <p className="text-sm">地址：{selectedNode.address ?? "未填"}</p>
-                <p className="text-sm">备注：{selectedNode.remark ?? "无"}</p>
-                <p className="text-sm">子女数量：{selectedNode.summary.childrenCount}</p>
-                <p className="text-sm">父亲：{selectedNode.summary.fatherName ?? "未知"}</p>
-                <p className="text-sm">母亲：{selectedNode.summary.motherName ?? "未知"}</p>
-                <p className="text-sm">配偶：{selectedNode.summary.spouseNames.length > 0 ? selectedNode.summary.spouseNames.join("、") : "无记录"}</p>
-              </div>
+      <MemberFormModal
+        open={editOpen && Boolean(editForm)}
+        editing
+        formState={editForm ?? {
+          fullName: "",
+          gender: "UNKNOWN",
+          aliveStatus: "UNKNOWN",
+          birthYearMonth: "",
+          birthCalendar: "SOLAR",
+          deathYearMonth: "",
+          deathCalendar: "",
+          address: "",
+          remark: "",
+          paternalGeneration: "",
+        }}
+        isPending={savingEdit}
+        selectedImageFilesCount={selectedImageFiles.length}
+        selectedImagePreviews={selectedImagePreviews}
+        existingImages={selectedNode?.images}
+        onSubmit={handleSubmitEdit}
+        onClose={() => {
+          setEditOpen(false);
+          setSelectedImageFiles([]);
+        }}
+        onFormStateChange={(next) => setEditForm(next)}
+        onImageFilesChange={onImageFilesChange}
+        onClearSelectedImages={() => setSelectedImageFiles([])}
+        onExistingImageAction={(image) => {
+          void handleUnbindImageFromSelectedNode(image);
+        }}
+      />
 
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    openEditDialog();
-                    setShowNodeDetail(false);
-                  }}
-                  className="rounded-xl border border-[color:var(--border)] px-3 py-2 text-xs"
-                >
-                  编辑成员
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    openAddChildDialog();
-                    setShowNodeDetail(false);
-                  }}
-                  className="rounded-xl bg-[color:var(--accent)] px-3 py-2 text-xs text-white"
-                >
-                  添加子女
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    openAddSpouseDialog();
-                    setShowNodeDetail(false);
-                  }}
-                  className="rounded-xl bg-[color:var(--accent-strong)] px-3 py-2 text-xs text-white"
-                >
-                  添加配偶
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      <AddChildDialog
+        open={addChildOpen}
+        form={childForm}
+        saving={savingChild}
+        onClose={() => setAddChildOpen(false)}
+        onChange={setChildForm}
+        onSubmit={handleSubmitAddChild}
+      />
 
-      {editOpen && editForm ? (
-        <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/35 p-3 sm:items-center">
-          <div className="w-full max-w-lg rounded-3xl border border-[color:var(--border)] bg-white p-5">
-            <h4 className="font-[family-name:var(--font-serif)] text-2xl">编辑成员</h4>
-            <form onSubmit={handleSubmitEdit} className="mt-4 space-y-3">
-              <label className="block text-sm text-[color:var(--muted)]">
-                姓名
-                <input
-                  value={editForm.fullName}
-                  onChange={(event) => setEditForm((prev) => (prev ? { ...prev, fullName: event.target.value } : prev))}
-                  className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-3 py-2 text-sm"
-                />
-              </label>
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block text-sm text-[color:var(--muted)]">
-                  性别
-                  <select
-                    value={editForm.gender}
-                    onChange={(event) =>
-                      setEditForm((prev) =>
-                        prev ? { ...prev, gender: event.target.value as EditFormState["gender"] } : prev
-                      )
-                    }
-                    className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-3 py-2 text-sm"
-                  >
-                    <option value="UNKNOWN">未知</option>
-                    <option value="MALE">男</option>
-                    <option value="FEMALE">女</option>
-                  </select>
-                </label>
-                <label className="block text-sm text-[color:var(--muted)]">
-                  在世状态
-                  <select
-                    value={editForm.aliveStatus}
-                    onChange={(event) =>
-                      setEditForm((prev) =>
-                        prev ? { ...prev, aliveStatus: event.target.value as EditFormState["aliveStatus"] } : prev
-                      )
-                    }
-                    className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-3 py-2 text-sm"
-                  >
-                    <option value="UNKNOWN">未知</option>
-                    <option value="ALIVE">在世</option>
-                    <option value="DECEASED">已故</option>
-                  </select>
-                </label>
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block text-sm text-[color:var(--muted)]">
-                  出生年月
-                  <input
-                    type="month"
-                    value={editForm.birthYearMonth}
-                    onChange={(event) =>
-                      setEditForm((prev) => (prev ? { ...prev, birthYearMonth: event.target.value } : prev))
-                    }
-                    className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-3 py-2 text-sm"
-                  />
-                </label>
-                <label className="block text-sm text-[color:var(--muted)]">
-                  出生历法
-                  <select
-                    value={editForm.birthCalendar}
-                    onChange={(event) =>
-                      setEditForm((prev) =>
-                        prev ? { ...prev, birthCalendar: event.target.value as "SOLAR" | "LUNAR" } : prev
-                      )
-                    }
-                    className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-3 py-2 text-sm"
-                  >
-                    <option value="SOLAR">公历</option>
-                    <option value="LUNAR">农历</option>
-                  </select>
-                </label>
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block text-sm text-[color:var(--muted)]">
-                  去世时间
-                  <input
-                    type="month"
-                    value={editForm.deathYearMonth}
-                    onChange={(event) =>
-                      setEditForm((prev) => (prev ? { ...prev, deathYearMonth: event.target.value } : prev))
-                    }
-                    className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-3 py-2 text-sm"
-                  />
-                </label>
-                <label className="block text-sm text-[color:var(--muted)]">
-                  去世历法
-                  <select
-                    value={editForm.deathCalendar}
-                    onChange={(event) =>
-                      setEditForm((prev) =>
-                        prev ? { ...prev, deathCalendar: event.target.value as "SOLAR" | "LUNAR" } : prev
-                      )
-                    }
-                    className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-3 py-2 text-sm"
-                  >
-                    <option value="SOLAR">公历</option>
-                    <option value="LUNAR">农历</option>
-                  </select>
-                </label>
-              </div>
-
-              <label className="block text-sm text-[color:var(--muted)]">
-                地址
-                <input
-                  value={editForm.address}
-                  onChange={(event) => setEditForm((prev) => (prev ? { ...prev, address: event.target.value } : prev))}
-                  className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-3 py-2 text-sm"
-                />
-              </label>
-
-              <label className="block text-sm text-[color:var(--muted)]">
-                备注
-                <textarea
-                  value={editForm.remark}
-                  onChange={(event) => setEditForm((prev) => (prev ? { ...prev, remark: event.target.value } : prev))}
-                  className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-3 py-2 text-sm"
-                  rows={3}
-                />
-              </label>
-
-              <div className="mt-4 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setEditOpen(false)}
-                  className="rounded-xl border border-[color:var(--border)] px-4 py-2 text-sm"
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingEdit}
-                  className="rounded-xl bg-[color:var(--accent)] px-4 py-2 text-sm text-white disabled:opacity-60"
-                >
-                  {savingEdit ? "保存中..." : "保存"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      ) : null}
-
-      {addChildOpen ? (
-        <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/35 p-3 sm:items-center">
-          <div className="w-full max-w-lg rounded-3xl border border-[color:var(--border)] bg-white p-5">
-            <h4 className="font-[family-name:var(--font-serif)] text-2xl">添加子女</h4>
-            <form onSubmit={handleSubmitAddChild} className="mt-4 space-y-3">
-              <label className="block text-sm text-[color:var(--muted)]">
-                子女姓名
-                <input
-                  required
-                  value={childForm.fullName}
-                  onChange={(event) => setChildForm((prev) => ({ ...prev, fullName: event.target.value }))}
-                  className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-3 py-2 text-sm"
-                />
-              </label>
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block text-sm text-[color:var(--muted)]">
-                  子女性别
-                  <select
-                    value={childForm.gender}
-                    onChange={(event) =>
-                      setChildForm((prev) => ({ ...prev, gender: event.target.value as ChildFormState["gender"] }))
-                    }
-                    className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-3 py-2 text-sm"
-                  >
-                    <option value="UNKNOWN">未知</option>
-                    <option value="MALE">男</option>
-                    <option value="FEMALE">女</option>
-                  </select>
-                </label>
-
-                <label className="block text-sm text-[color:var(--muted)]">
-                  关系类型
-                  <select
-                    value={childForm.relationType}
-                    onChange={(event) =>
-                      setChildForm((prev) => ({
-                        ...prev,
-                        relationType: event.target.value as ChildFormState["relationType"],
-                      }))
-                    }
-                    className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-3 py-2 text-sm"
-                  >
-                    <option value="FATHER_OF">父子关系</option>
-                    <option value="MOTHER_OF">母子关系</option>
-                  </select>
-                </label>
-              </div>
-
-              <label className="block text-sm text-[color:var(--muted)]">
-                出生年月（可选）
-                <input
-                  type="month"
-                  value={childForm.birthYearMonth}
-                  onChange={(event) => setChildForm((prev) => ({ ...prev, birthYearMonth: event.target.value }))}
-                  className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-3 py-2 text-sm"
-                />
-              </label>
-
-              <div className="mt-4 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setAddChildOpen(false)}
-                  className="rounded-xl border border-[color:var(--border)] px-4 py-2 text-sm"
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingChild}
-                  className="rounded-xl bg-[color:var(--accent)] px-4 py-2 text-sm text-white disabled:opacity-60"
-                >
-                  {savingChild ? "提交中..." : "新增子女"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      ) : null}
-
-      {addSpouseOpen ? (
-        <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/35 p-3 sm:items-center">
-          <div className="w-full max-w-lg rounded-3xl border border-[color:var(--border)] bg-white p-5">
-            <h4 className="font-[family-name:var(--font-serif)] text-2xl">添加配偶</h4>
-            <form onSubmit={handleSubmitAddSpouse} className="mt-4 space-y-3">
-              <label className="block text-sm text-[color:var(--muted)]">
-                配偶姓名
-                <input
-                  required
-                  value={spouseForm.fullName}
-                  onChange={(event) => setSpouseForm((prev) => ({ ...prev, fullName: event.target.value }))}
-                  className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-3 py-2 text-sm"
-                />
-              </label>
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block text-sm text-[color:var(--muted)]">
-                  配偶性别
-                  <select
-                    value={spouseForm.gender}
-                    onChange={(event) =>
-                      setSpouseForm((prev) => ({ ...prev, gender: event.target.value as SpouseFormState["gender"] }))
-                    }
-                    className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-3 py-2 text-sm"
-                  >
-                    <option value="UNKNOWN">未知</option>
-                    <option value="MALE">男</option>
-                    <option value="FEMALE">女</option>
-                  </select>
-                </label>
-
-                <label className="block text-sm text-[color:var(--muted)]">
-                  出生年月（可选）
-                  <input
-                    type="month"
-                    value={spouseForm.birthYearMonth}
-                    onChange={(event) => setSpouseForm((prev) => ({ ...prev, birthYearMonth: event.target.value }))}
-                    className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-3 py-2 text-sm"
-                  />
-                </label>
-              </div>
-
-              <div className="mt-4 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setAddSpouseOpen(false)}
-                  className="rounded-xl border border-[color:var(--border)] px-4 py-2 text-sm"
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingSpouse}
-                  className="rounded-xl bg-[color:var(--accent-strong)] px-4 py-2 text-sm text-white disabled:opacity-60"
-                >
-                  {savingSpouse ? "提交中..." : "新增配偶"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      ) : null}
+      <AddSpouseDialog
+        open={addSpouseOpen}
+        form={spouseForm}
+        saving={savingSpouse}
+        onClose={() => setAddSpouseOpen(false)}
+        onChange={setSpouseForm}
+        onSubmit={handleSubmitAddSpouse}
+      />
     </section>
   );
 }

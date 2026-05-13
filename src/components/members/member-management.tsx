@@ -2,6 +2,9 @@
 
 import Image from "next/image";
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState, useTransition } from "react";
+import { AddChildDialog, AddSpouseDialog, ChildFormState, SpouseFormState } from "@/components/members/relation-dialogs";
+import { MemberDetailImage, MemberDetailModal } from "@/components/members/member-detail-modal";
+import { MemberFormModal } from "@/components/members/member-form-modal";
 
 type MemberImageItem = {
   id: string;
@@ -135,11 +138,27 @@ export function MemberManagement({ initialMembers }: Props) {
   const [members, setMembers] = useState(initialMembers);
   const [keyword, setKeyword] = useState("");
   const [formState, setFormState] = useState<FormState>(emptyFormState);
+  const [formModalOpen, setFormModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [detailMemberId, setDetailMemberId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [selectedImageFiles, setSelectedImageFiles] = useState<File[]>([]);
-  const [activeImage, setActiveImage] = useState<{ memberName: string; image: MemberImageItem } | null>(null);
+  const [activeImage, setActiveImage] = useState<{ memberName: string; image: MemberDetailImage } | null>(null);
+  const [addChildOpen, setAddChildOpen] = useState(false);
+  const [childForm, setChildForm] = useState<ChildFormState>({
+    fullName: "",
+    gender: "UNKNOWN",
+    birthYearMonth: "",
+    relationType: "FATHER_OF",
+  });
+  const [savingChild, setSavingChild] = useState(false);
+  const [addSpouseOpen, setAddSpouseOpen] = useState(false);
+  const [spouseForm, setSpouseForm] = useState<SpouseFormState>({
+    fullName: "",
+    gender: "UNKNOWN",
+    birthYearMonth: "",
+  });
+  const [savingSpouse, setSavingSpouse] = useState(false);
   const [isPending, startTransition] = useTransition();
   const editingMember = useMemo(() => {
     if (!editingId) {
@@ -186,6 +205,7 @@ export function MemberManagement({ initialMembers }: Props) {
     setEditingId(null);
     setFormState(emptyFormState);
     setSelectedImageFiles([]);
+    setFormModalOpen(false);
 
     const fileInput = document.getElementById("member-image-upload-input") as HTMLInputElement | null;
     if (fileInput) {
@@ -197,7 +217,15 @@ export function MemberManagement({ initialMembers }: Props) {
     setEditingId(member.id);
     setFormState(mapMemberToFormState(member));
     setDetailMemberId(null);
+    setFormModalOpen(true);
     setFeedback(`正在编辑：${member.fullName}`);
+  }
+
+  function openCreateMemberDialog() {
+    setEditingId(null);
+    setFormState(emptyFormState);
+    setSelectedImageFiles([]);
+    setFormModalOpen(true);
   }
 
   function onImageFilesChange(event: ChangeEvent<HTMLInputElement>) {
@@ -468,7 +496,7 @@ export function MemberManagement({ initialMembers }: Props) {
     });
   }
 
-  function handleDeleteImage(image: MemberImageItem, memberId: string, memberName: string) {
+  function handleDeleteImage(image: MemberDetailImage, memberId: string, memberName: string) {
     const confirmed = window.confirm(`确认解绑图片 ${image.fileName} 吗？\n原图片文件会保留。`);
 
     if (!confirmed) {
@@ -508,6 +536,165 @@ export function MemberManagement({ initialMembers }: Props) {
     });
   }
 
+  function openAddChildDialog(member: MemberItem) {
+    const defaultRelation = member.gender === "FEMALE" ? "MOTHER_OF" : "FATHER_OF";
+    setChildForm({
+      fullName: "",
+      gender: "UNKNOWN",
+      birthYearMonth: "",
+      relationType: defaultRelation,
+    });
+    setAddChildOpen(true);
+  }
+
+  function openAddSpouseDialog(member: MemberItem) {
+    const oppositeGender = member.gender === "MALE" ? "FEMALE" : member.gender === "FEMALE" ? "MALE" : "UNKNOWN";
+    setSpouseForm({
+      fullName: "",
+      gender: oppositeGender,
+      birthYearMonth: "",
+    });
+    setAddSpouseOpen(true);
+  }
+
+  async function handleSubmitAddChild(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (!detailMember) {
+      return;
+    }
+
+    setSavingChild(true);
+    setFeedback(null);
+
+    const createMemberResponse = await fetch("/api/members", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        fullName: childForm.fullName,
+        gender: childForm.gender,
+        birthYearMonth: childForm.birthYearMonth,
+        birthCalendar: "SOLAR",
+        aliveStatus: "UNKNOWN",
+        paternalGeneration:
+          childForm.relationType === "FATHER_OF" && detailMember.paternalGeneration
+            ? detailMember.paternalGeneration + 1
+            : null,
+      }),
+    });
+
+    const createMemberPayload = (await createMemberResponse.json().catch(() => null)) as {
+      item?: MemberItem;
+      message?: string;
+      errors?: {
+        fieldErrors?: Record<string, string[] | undefined>;
+      };
+    } | null;
+
+    if (!createMemberResponse.ok || !createMemberPayload?.item) {
+      const firstFieldError = createMemberPayload?.errors?.fieldErrors
+        ? Object.values(createMemberPayload.errors.fieldErrors).find((item) => Array.isArray(item) && item.length > 0)?.[0]
+        : null;
+      setFeedback(firstFieldError ?? createMemberPayload?.message ?? "新增子女失败");
+      setSavingChild(false);
+      return;
+    }
+
+    const createRelationResponse = await fetch("/api/relations", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        fromMemberId: detailMember.id,
+        toMemberId: createMemberPayload.item.id,
+        relationType: childForm.relationType,
+      }),
+    });
+
+    const createRelationPayload = (await createRelationResponse.json().catch(() => null)) as { message?: string } | null;
+
+    if (!createRelationResponse.ok) {
+      setFeedback(createRelationPayload?.message ?? "子女关系创建失败");
+      setSavingChild(false);
+      return;
+    }
+
+    setMembers((prev) => [{ ...createMemberPayload.item!, images: [] }, ...prev]);
+    setAddChildOpen(false);
+    setSavingChild(false);
+    setFeedback(`子女 ${createMemberPayload.item.fullName} 已添加`);
+  }
+
+  async function handleSubmitAddSpouse(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (!detailMember) {
+      return;
+    }
+
+    setSavingSpouse(true);
+    setFeedback(null);
+
+    const createMemberResponse = await fetch("/api/members", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        fullName: spouseForm.fullName,
+        gender: spouseForm.gender,
+        birthYearMonth: spouseForm.birthYearMonth,
+        birthCalendar: "SOLAR",
+        aliveStatus: "UNKNOWN",
+      }),
+    });
+
+    const createMemberPayload = (await createMemberResponse.json().catch(() => null)) as {
+      item?: MemberItem;
+      message?: string;
+      errors?: {
+        fieldErrors?: Record<string, string[] | undefined>;
+      };
+    } | null;
+
+    if (!createMemberResponse.ok || !createMemberPayload?.item) {
+      const firstFieldError = createMemberPayload?.errors?.fieldErrors
+        ? Object.values(createMemberPayload.errors.fieldErrors).find((item) => Array.isArray(item) && item.length > 0)?.[0]
+        : null;
+      setFeedback(firstFieldError ?? createMemberPayload?.message ?? "新增配偶失败");
+      setSavingSpouse(false);
+      return;
+    }
+
+    const createRelationResponse = await fetch("/api/relations", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        fromMemberId: detailMember.id,
+        toMemberId: createMemberPayload.item.id,
+        relationType: "SPOUSE_OF",
+      }),
+    });
+
+    const createRelationPayload = (await createRelationResponse.json().catch(() => null)) as { message?: string } | null;
+
+    if (!createRelationResponse.ok) {
+      setFeedback(createRelationPayload?.message ?? "配偶关系创建失败");
+      setSavingSpouse(false);
+      return;
+    }
+
+    setMembers((prev) => [{ ...createMemberPayload.item!, images: [] }, ...prev]);
+    setAddSpouseOpen(false);
+    setSavingSpouse(false);
+    setFeedback(`配偶 ${createMemberPayload.item.fullName} 已添加`);
+  }
+
   return (
     <section className="rounded-[24px] border border-[color:var(--border)] bg-[color:var(--surface)] p-4 shadow-[0_18px_70px_rgba(92,47,18,0.05)] sm:rounded-[28px] sm:p-5 lg:rounded-[32px] lg:p-6">
       <div className="flex flex-col gap-3 border-b border-[color:var(--border)] pb-6 lg:flex-row lg:items-end lg:justify-between">
@@ -518,6 +705,14 @@ export function MemberManagement({ initialMembers }: Props) {
             支持成员新增、编辑、删除，并可维护出生/去世时间（公历/农历）与备注信息。
           </p>
         </div>
+
+        <button
+          type="button"
+          onClick={openCreateMemberDialog}
+          className="rounded-2xl bg-[color:var(--accent)] px-4 py-3 text-sm font-semibold text-white"
+        >
+          新增成员
+        </button>
       </div>
 
       <div className="mt-6 space-y-6">
@@ -657,355 +852,75 @@ export function MemberManagement({ initialMembers }: Props) {
           </div>
         </div>
 
-        <div className="rounded-3xl border border-[color:var(--border)] bg-white p-5">
-          <p className="text-xs tracking-[0.2em] text-[color:var(--muted)]">{editingId ? "编辑成员" : "新增成员"}</p>
-          <h4 className="mt-2 font-[family-name:var(--font-serif)] text-2xl">
-            {editingId ? "更新成员资料" : "录入新成员"}
-          </h4>
-
-          <form onSubmit={handleSubmit} className="mt-5 space-y-4">
-            <label className="block text-sm text-[color:var(--muted)]">
-              姓名
-              <input
-                required
-                value={formState.fullName}
-                onChange={(event) => setFormState((prev) => ({ ...prev, fullName: event.target.value }))}
-                className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-4 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
-              />
-            </label>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="block text-sm text-[color:var(--muted)]">
-                性别
-                <select
-                  value={formState.gender}
-                  onChange={(event) =>
-                    setFormState((prev) => ({
-                      ...prev,
-                      gender: event.target.value as MemberItem["gender"],
-                    }))
-                  }
-                  className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-3 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
-                >
-                  <option value="UNKNOWN">未知</option>
-                  <option value="MALE">男</option>
-                  <option value="FEMALE">女</option>
-                </select>
-              </label>
-
-              <label className="block text-sm text-[color:var(--muted)]">
-                在世状态
-                <select
-                  value={formState.aliveStatus}
-                  onChange={(event) =>
-                    setFormState((prev) => ({
-                      ...prev,
-                      aliveStatus: event.target.value as MemberItem["aliveStatus"],
-                    }))
-                  }
-                  className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-3 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
-                >
-                  <option value="UNKNOWN">未知</option>
-                  <option value="ALIVE">在世</option>
-                  <option value="DECEASED">已故</option>
-                </select>
-              </label>
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="block text-sm text-[color:var(--muted)]">
-                出生时间（YYYY-MM）
-                <input
-                  type="month"
-                  value={formState.birthYearMonth}
-                  onChange={(event) =>
-                    setFormState((prev) => ({ ...prev, birthYearMonth: event.target.value }))
-                  }
-                  className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-4 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
-                />
-              </label>
-
-              <label className="block text-sm text-[color:var(--muted)]">
-                出生历法
-                <select
-                  value={formState.birthCalendar}
-                  onChange={(event) =>
-                    setFormState((prev) => ({
-                      ...prev,
-                      birthCalendar: event.target.value as MemberItem["birthCalendar"],
-                    }))
-                  }
-                  className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-3 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
-                >
-                  <option value="SOLAR">公历</option>
-                  <option value="LUNAR">农历</option>
-                </select>
-              </label>
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="block text-sm text-[color:var(--muted)]">
-                去世时间（YYYY-MM）
-                <input
-                  type="month"
-                  value={formState.deathYearMonth}
-                  onChange={(event) =>
-                    setFormState((prev) => ({ ...prev, deathYearMonth: event.target.value }))
-                  }
-                  className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-4 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
-                />
-              </label>
-
-              <label className="block text-sm text-[color:var(--muted)]">
-                去世历法
-                <select
-                  value={formState.deathCalendar}
-                  onChange={(event) =>
-                    setFormState((prev) => ({
-                      ...prev,
-                      deathCalendar: event.target.value as FormState["deathCalendar"],
-                    }))
-                  }
-                  className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-3 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
-                >
-                  <option value="">未设置</option>
-                  <option value="SOLAR">公历</option>
-                  <option value="LUNAR">农历</option>
-                </select>
-              </label>
-            </div>
-
-            <label className="block text-sm text-[color:var(--muted)]">
-              地址
-              <input
-                value={formState.address}
-                onChange={(event) => setFormState((prev) => ({ ...prev, address: event.target.value }))}
-                className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-4 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
-              />
-            </label>
-
-            <label className="block text-sm text-[color:var(--muted)]">
-              备注
-              <textarea
-                value={formState.remark}
-                onChange={(event) => setFormState((prev) => ({ ...prev, remark: event.target.value }))}
-                rows={3}
-                maxLength={500}
-                placeholder="可填写人物生平、字号、别名等补充信息"
-                className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-4 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
-              />
-            </label>
-
-            <label className="block text-sm text-[color:var(--muted)]">
-              父系代际
-              <input
-                type="number"
-                min={1}
-                max={99}
-                value={formState.paternalGeneration}
-                onChange={(event) =>
-                  setFormState((prev) => ({ ...prev, paternalGeneration: event.target.value }))
-                }
-                placeholder="例如 3"
-                className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-4 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
-              />
-            </label>
-
-            <div className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-4">
-              <p className="text-sm text-[color:var(--muted)]">成员图片（支持多张）</p>
-              <input
-                id="member-image-upload-input"
-                type="file"
-                accept="image/*"
-                multiple
-                onChange={onImageFilesChange}
-                className="mt-2 block w-full rounded-2xl border border-[color:var(--border)] bg-white px-3 py-3 text-sm"
-              />
-
-              {selectedImageFiles.length > 0 ? (
-                <>
-                  <div className="mt-2 flex items-center justify-between gap-3">
-                    <p className="text-xs text-[color:var(--muted)]">已选择 {selectedImageFiles.length} 张图片，将在保存成员后自动上传并绑定。</p>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedImageFiles([])}
-                      className="rounded-lg border border-[color:var(--border)] px-2 py-1 text-[11px] text-[color:var(--muted)]"
-                    >
-                      清空待上传
-                    </button>
-                  </div>
-                  <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
-                    {selectedImagePreviews.map((preview) => (
-                      <div
-                        key={`${preview.name}-${preview.size}-${preview.lastModified}`}
-                        className="overflow-hidden rounded-xl border border-[color:var(--border)] bg-white"
-                      >
-                        <div className="relative aspect-square w-full bg-[color:var(--surface)]">
-                          <Image
-                            src={preview.url}
-                            alt={preview.name}
-                            fill
-                            unoptimized
-                            className="object-cover"
-                          />
-                        </div>
-                        <div className="px-2 py-2">
-                          <p className="truncate text-xs text-[color:var(--foreground)]">{preview.name}</p>
-                          <p className="mt-1 text-[11px] text-[color:var(--muted)]">{formatFileSize(preview.size)}</p>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </>
-              ) : (
-                <p className="mt-2 text-xs text-[color:var(--muted)]">支持 JPG、PNG、WEBP 等常见图片格式。</p>
-              )}
-
-              {editingMember ? (
-                <div className="mt-3 rounded-xl border border-[color:var(--border)] bg-white p-3">
-                  <p className="text-xs text-[color:var(--muted)]">当前成员已绑定 {editingMember.images.length} 张图片</p>
-                  {editingMember.images.length === 0 ? (
-                    <p className="mt-2 text-xs text-[color:var(--muted)]">暂无已绑定图片。</p>
-                  ) : (
-                    <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                      {editingMember.images.map((image) => (
-                        <div
-                          key={image.id}
-                          className="overflow-hidden rounded-lg border border-[color:var(--border)] bg-[color:var(--surface)]"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => setActiveImage({ memberName: editingMember.fullName, image })}
-                            className="group block w-full text-left"
-                          >
-                            <div className="relative aspect-square w-full">
-                              <Image
-                                src={materialFileUrl(image.id)}
-                                alt={image.fileName}
-                                fill
-                                unoptimized
-                                className="object-cover transition duration-200 group-hover:scale-105"
-                              />
-                            </div>
-                          </button>
-                          <div className="flex items-center justify-between gap-2 px-2 py-1">
-                            <p className="truncate text-[11px] text-[color:var(--muted)]">{image.fileName}</p>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteImage(image, editingMember.id, editingMember.fullName)}
-                              className="rounded-md border border-red-200 px-2 py-0.5 text-[10px] text-red-600"
-                            >
-                              解绑
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ) : null}
-            </div>
-
-            <div className="flex gap-3">
-              <button
-                type="submit"
-                disabled={isPending}
-                className="rounded-2xl bg-[color:var(--accent)] px-4 py-3 text-sm font-semibold text-white disabled:opacity-70"
-              >
-                {isPending ? "提交中..." : editingId ? "保存更新" : "新增成员"}
-              </button>
-              {editingId ? (
-                <button
-                  type="button"
-                  onClick={resetForm}
-                  className="rounded-2xl border border-[color:var(--border)] px-4 py-3 text-sm"
-                >
-                  取消编辑
-                </button>
-              ) : null}
-            </div>
-          </form>
-
-          {feedback ? (
-            <p className="mt-4 rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] px-4 py-3 text-sm text-[color:var(--muted)]">
-              {feedback}
-            </p>
-          ) : null}
-        </div>
+        {feedback ? (
+          <p className="rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] px-4 py-3 text-sm text-[color:var(--muted)]">
+            {feedback}
+          </p>
+        ) : null}
       </div>
 
-      {detailMember ? (
-        <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/35 p-3 sm:items-center">
-          <div className="w-full max-w-2xl rounded-3xl border border-[color:var(--border)] bg-white p-5 sm:max-h-[88vh] sm:overflow-y-auto">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h4 className="text-xl font-[family-name:var(--font-serif)]">{detailMember.fullName}</h4>
-                <p className="mt-1 text-sm text-[color:var(--muted)]">
-                  {genderLabel(detailMember.gender)} · {aliveStatusLabel(detailMember.aliveStatus)} · {detailMember.paternalGeneration ?? "未定"} 代
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setDetailMemberId(null);
-                  setActiveImage(null);
-                }}
-                className="rounded-xl border border-[color:var(--border)] px-3 py-1 text-xs"
-              >
-                关闭
-              </button>
-            </div>
+      <MemberFormModal
+        open={formModalOpen}
+        editing={Boolean(editingId)}
+        formState={formState}
+        isPending={isPending}
+        selectedImageFilesCount={selectedImageFiles.length}
+        selectedImagePreviews={selectedImagePreviews}
+        existingImages={
+          editingMember
+            ? editingMember.images.map((image) => ({
+                id: image.id,
+                fileName: image.fileName,
+                fileSize: image.fileSize,
+                createdAt: image.createdAt,
+              }))
+            : undefined
+        }
+        onSubmit={handleSubmit}
+        onClose={resetForm}
+        onFormStateChange={setFormState}
+        onImageFilesChange={onImageFilesChange}
+        onClearSelectedImages={() => setSelectedImageFiles([])}
+        onExistingImageClick={(image) => {
+          if (!editingMember) {
+            return;
+          }
+          setActiveImage({
+            memberName: editingMember.fullName,
+            image,
+          });
+        }}
+        onExistingImageAction={(image) => {
+          if (!editingMember) {
+            return;
+          }
+          handleDeleteImage(image, editingMember.id, editingMember.fullName);
+        }}
+      />
 
-            <div className="mt-4 space-y-2 rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-4 text-sm text-[color:var(--muted)]">
-              <p>出生：{formatYearMonthWithCalendar(detailMember.birthYearMonth, detailMember.birthCalendar)}</p>
-              <p>去世：{formatYearMonthWithCalendar(detailMember.deathYearMonth, detailMember.deathCalendar)}</p>
-              <p>地址：{detailMember.address ?? "未填写"}</p>
-              <p>备注：{detailMember.remark ?? "-"}</p>
-            </div>
-
-            <div className="mt-4 rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-4">
-              <p className="text-xs tracking-[0.2em] text-[color:var(--muted)]">图片资料</p>
-              {detailMember.images.length === 0 ? (
-                <p className="mt-2 text-sm text-[color:var(--muted)]">暂无图片资料。</p>
-              ) : (
-                <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
-                  {detailMember.images.map((image) => (
-                    <div
-                      key={image.id}
-                      className="overflow-hidden rounded-xl border border-[color:var(--border)] bg-white"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setActiveImage({ memberName: detailMember.fullName, image })}
-                        className="group block w-full text-left"
-                      >
-                        <div className="relative aspect-square w-full bg-[color:var(--surface)]">
-                          <Image
-                            src={materialFileUrl(image.id)}
-                            alt={image.fileName}
-                            fill
-                            unoptimized
-                            className="object-cover transition duration-200 group-hover:scale-105"
-                          />
-                        </div>
-                      </button>
-                      <div className="flex items-center justify-between gap-2 px-2 py-2">
-                        <p className="truncate text-xs text-[color:var(--muted)]">{image.fileName}</p>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteImage(image, detailMember.id, detailMember.fullName)}
-                          className="rounded-md border border-red-200 px-2 py-0.5 text-[10px] text-red-600"
-                        >
-                          解绑
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="mt-4 flex gap-2">
+      <MemberDetailModal
+        open={Boolean(detailMember)}
+        member={detailMember}
+        onClose={() => {
+          setDetailMemberId(null);
+          setActiveImage(null);
+        }}
+        onImageClick={(image) => {
+          if (!detailMember) {
+            return;
+          }
+          setActiveImage({ memberName: detailMember.fullName, image });
+        }}
+        onImageAction={(image) => {
+          if (!detailMember) {
+            return;
+          }
+          handleDeleteImage(image, detailMember.id, detailMember.fullName);
+        }}
+        imageActionLabel="解绑"
+        actions={
+          detailMember ? (
+            <>
               <button
                 type="button"
                 onClick={() => fillForEdit(detailMember)}
@@ -1015,15 +930,29 @@ export function MemberManagement({ initialMembers }: Props) {
               </button>
               <button
                 type="button"
+                onClick={() => openAddChildDialog(detailMember)}
+                className="rounded-xl bg-[color:var(--accent)] px-3 py-2 text-xs text-white"
+              >
+                添加子女
+              </button>
+              <button
+                type="button"
+                onClick={() => openAddSpouseDialog(detailMember)}
+                className="rounded-xl bg-[color:var(--accent-strong)] px-3 py-2 text-xs text-white"
+              >
+                添加配偶
+              </button>
+              <button
+                type="button"
                 onClick={() => handleDelete(detailMember)}
                 className="rounded-xl border border-red-200 px-3 py-2 text-xs text-red-600"
               >
                 删除成员
               </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
+            </>
+          ) : null
+        }
+      />
 
       {activeImage ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3">
@@ -1067,6 +996,24 @@ export function MemberManagement({ initialMembers }: Props) {
           </div>
         </div>
       ) : null}
+
+      <AddChildDialog
+        open={addChildOpen}
+        form={childForm}
+        saving={savingChild}
+        onClose={() => setAddChildOpen(false)}
+        onChange={setChildForm}
+        onSubmit={handleSubmitAddChild}
+      />
+
+      <AddSpouseDialog
+        open={addSpouseOpen}
+        form={spouseForm}
+        saving={savingSpouse}
+        onClose={() => setAddSpouseOpen(false)}
+        onChange={setSpouseForm}
+        onSubmit={handleSubmitAddSpouse}
+      />
     </section>
   );
 }

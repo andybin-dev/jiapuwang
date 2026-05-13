@@ -21,6 +21,12 @@ export type TreeApiNode = {
   address: string | null;
   remark: string | null;
   aliveStatus: "ALIVE" | "DECEASED" | "UNKNOWN";
+  images: Array<{
+    id: string;
+    fileName: string;
+    fileSize: number;
+    createdAt: Date;
+  }>;
   summary: TreeNodeSummary;
 };
 
@@ -126,6 +132,22 @@ export async function buildPaternalSubtree(rootId: string, maxDepth = 6): Promis
         address: true,
         remark: true,
         aliveStatus: true,
+        materialBindings: {
+          orderBy: {
+            createdAt: "desc",
+          },
+          select: {
+            material: {
+              select: {
+                id: true,
+                fileName: true,
+                fileType: true,
+                fileSize: true,
+                createdAt: true,
+              },
+            },
+          },
+        },
       },
     }),
     prisma.memberRelation.findMany({
@@ -214,6 +236,15 @@ export async function buildPaternalSubtree(rootId: string, maxDepth = 6): Promis
     address: member.address,
     remark: member.remark,
     aliveStatus: member.aliveStatus,
+    images: member.materialBindings
+      .map((binding) => binding.material)
+      .filter((material) => material.fileType.toLowerCase().startsWith("image/"))
+      .map((material) => ({
+        id: material.id,
+        fileName: material.fileName,
+        fileSize: material.fileSize,
+        createdAt: material.createdAt,
+      })),
     summary: {
       fatherName: fatherByChild.get(member.id) ?? null,
       motherName: motherByChild.get(member.id) ?? null,
