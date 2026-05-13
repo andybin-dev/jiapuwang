@@ -2,7 +2,7 @@
 
 import "@xyflow/react/dist/style.css";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
   Controls,
@@ -221,11 +221,13 @@ function layoutTreeNodes(rawNodes: TreeApiResponse["nodes"], rawEdges: TreeApiRe
 }
 
 function GenealogyTreeInner() {
+  const treeSectionRef = useRef<HTMLElement | null>(null);
   const [rootId, setRootId] = useState<string | null>(null);
   const [depth, setDepth] = useState(5);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [treeData, setTreeData] = useState<TreeApiResponse | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [showNodeDetail, setShowNodeDetail] = useState(false);
   const [panelMessage, setPanelMessage] = useState<string | null>(null);
@@ -250,6 +252,18 @@ function GenealogyTreeInner() {
     birthYearMonth: "",
   });
   const [savingSpouse, setSavingSpouse] = useState(false);
+
+  useEffect(() => {
+    function syncFullscreenState() {
+      setIsFullscreen(document.fullscreenElement === treeSectionRef.current);
+    }
+
+    document.addEventListener("fullscreenchange", syncFullscreenState);
+
+    return () => {
+      document.removeEventListener("fullscreenchange", syncFullscreenState);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -332,6 +346,21 @@ function GenealogyTreeInner() {
 
   async function refreshSubtree() {
     setReloadToken((prev) => prev + 1);
+  }
+
+  async function toggleFullscreen() {
+    const container = treeSectionRef.current;
+
+    if (!container) {
+      return;
+    }
+
+    if (document.fullscreenElement === container) {
+      await document.exitFullscreen();
+      return;
+    }
+
+    await container.requestFullscreen();
   }
 
   const { flowNodes, flowEdges } = useMemo(() => {
@@ -582,14 +611,13 @@ function GenealogyTreeInner() {
   }
 
   return (
-    <section className="rounded-[24px] border border-[color:var(--border)] bg-[color:var(--surface)] p-4 shadow-[0_18px_70px_rgba(92,47,18,0.05)] sm:rounded-[28px] sm:p-5 lg:rounded-[32px] lg:p-6">
+    <section
+      ref={treeSectionRef}
+      className="rounded-[24px] border border-[color:var(--border)] bg-[color:var(--surface)] p-4 shadow-[0_18px_70px_rgba(92,47,18,0.05)] sm:rounded-[28px] sm:p-5 lg:rounded-[32px] lg:p-6"
+    >
       <div className="flex flex-col gap-3 border-b border-[color:var(--border)] pb-6 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="text-xs tracking-[0.24em] text-[color:var(--muted)]">家谱树</p>
-          <h3 className="mobile-title mt-2 font-[family-name:var(--font-serif)] text-3xl">父系主线可视化浏览</h3>
-          <p className="mt-3 text-sm leading-7 text-[color:var(--muted)]">
-            点击成员节点可弹出快捷菜单，支持编辑成员、添加子女和查看详情。
-          </p>
         </div>
 
         <div className="flex items-center gap-3">
@@ -622,7 +650,19 @@ function GenealogyTreeInner() {
       ) : null}
 
       <div className="mt-6 grid gap-4 lg:gap-6">
-        <div className="relative h-[430px] overflow-hidden rounded-[24px] border border-[color:var(--border)] bg-white sm:h-[560px] lg:h-[680px]">
+        <div
+          className="relative h-[430px] overflow-hidden rounded-[24px] border border-[color:var(--border)] bg-white sm:h-[560px] lg:h-[680px] data-[fullscreen=true]:h-screen data-[fullscreen=true]:rounded-none data-[fullscreen=true]:border-0"
+          data-fullscreen={isFullscreen}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              void toggleFullscreen();
+            }}
+            className="absolute right-3 top-3 z-20 rounded-xl border border-[color:var(--border)] bg-white/95 px-3 py-2 text-xs font-medium text-[color:var(--foreground)] shadow-sm transition hover:border-[color:var(--accent)]"
+          >
+            {isFullscreen ? "退出全屏" : "全屏查看"}
+          </button>
           {loading ? (
             <div className="flex h-full items-center justify-center text-sm text-[color:var(--muted)]">家谱树加载中...</div>
           ) : (
