@@ -10,6 +10,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
+    "test": "node --test",
+    "test:spouse": "node --test test/spouse-node-visible.test.mjs",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:seed": "prisma db seed",
@@ -30,6 +32,7 @@
     "next": "16.2.2",
     "prisma": "^6.19.0",
     "react": "19.2.4",
+    "react-d3-tree": "^3.6.6",
     "react-dom": "19.2.4",
     "zod": "^4.3.6"
   },

@@ -1,19 +1,8 @@
 "use client";
 
-import "@xyflow/react/dist/style.css";
-
+import Tree from "react-d3-tree";
+import type { CustomNodeElementProps, RawNodeDatum } from "react-d3-tree";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import {
-  Background,
-  Controls,
-  Edge,
-  MarkerType,
-  MiniMap,
-  Node,
-  Position,
-  ReactFlow,
-  ReactFlowProvider,
-} from "@xyflow/react";
 import { AddChildDialog, AddSpouseDialog, ChildFormState, SpouseFormState } from "@/components/members/relation-dialogs";
 import { MemberDetailModal } from "@/components/members/member-detail-modal";
 import { MemberFormModal, MemberFormState } from "@/components/members/member-form-modal";
@@ -45,6 +34,17 @@ type TreeNodeData = {
     spouseNames: string[];
     childrenCount: number;
   };
+};
+
+type CollapsibleTreeNode = RawNodeDatum & {
+  collapsed?: boolean;
+  children?: CollapsibleTreeNode[];
+};
+
+type MemberNodeKind = "MEMBER" | "SPOUSE";
+
+type CollapsibleTreeNodeWithKind = CollapsibleTreeNode & {
+  attributes?: (NonNullable<CollapsibleTreeNode["attributes"]> & { nodeKind?: MemberNodeKind }) | undefined;
 };
 
 type TreeApiResponse = {
@@ -92,22 +92,25 @@ type RootResponse = {
   } | null;
 };
 
-function genderLabel(value: TreeNodeData["gender"]) {
-  if (value === "MALE") return "男";
-  if (value === "FEMALE") return "女";
-  return "未知";
-}
-
 function aliveStatusLabel(value: TreeNodeData["aliveStatus"]) {
   if (value === "ALIVE") return "在世";
   if (value === "DECEASED") return "已故";
   return "未知";
 }
 
-function layoutTreeNodes(rawNodes: TreeApiResponse["nodes"], rawEdges: TreeApiResponse["edges"], rootId: string) {
-  const childrenByParent = new Map<string, string[]>();
+function buildTreeHierarchy(treeData: TreeApiResponse | null): CollapsibleTreeNodeWithKind | null {
+  if (!treeData) {
+    return null;
+  }
 
-  for (const edge of rawEdges) {
+  const nodesById = new Map(treeData.nodes.map((item) => [item.id, item]));
+  const childrenByParent = new Map<string, string[]>();
+  const spouseChildrenByMember = new Map<string, Set<string>>();
+
+  const parentEdges = treeData.edges.filter((edge) => edge.relationType === "FATHER_OF" || edge.relationType === "MOTHER_OF");
+  const spouseEdges = treeData.edges.filter((edge) => edge.relationType === "SPOUSE_OF");
+
+  for (const edge of parentEdges) {
     if (!childrenByParent.has(edge.source)) {
       childrenByParent.set(edge.source, []);
     }
@@ -115,103 +118,186 @@ function layoutTreeNodes(rawNodes: TreeApiResponse["nodes"], rawEdges: TreeApiRe
     childrenByParent.get(edge.source)?.push(edge.target);
   }
 
-  const depthById = new Map<string, number>();
-  const queue: Array<{ id: string; depth: number }> = [{ id: rootId, depth: 0 }];
+  const backboneMemberIds = new Set<string>();
+  const queue = [treeData.rootId];
 
   while (queue.length > 0) {
     const current = queue.shift();
-
-    if (!current || depthById.has(current.id)) {
+    if (!current || backboneMemberIds.has(current)) {
       continue;
     }
 
-    depthById.set(current.id, current.depth);
+    backboneMemberIds.add(current);
 
-    const children = childrenByParent.get(current.id) ?? [];
-
-    for (const childId of children) {
-      queue.push({ id: childId, depth: current.depth + 1 });
+    for (const childId of childrenByParent.get(current) ?? []) {
+      if (!backboneMemberIds.has(childId)) {
+        queue.push(childId);
+      }
     }
   }
 
-  const unplacedNodes = rawNodes.filter((item) => !depthById.has(item.id));
-  const nextDepth = depthById.size === 0 ? 0 : Math.max(...depthById.values()) + 1;
-
-  unplacedNodes.forEach((item, index) => {
-    depthById.set(item.id, nextDepth + index);
-  });
-
-  const idsByDepth = new Map<number, string[]>();
-
-  for (const node of rawNodes) {
-    const depth = depthById.get(node.id) ?? 0;
-    if (!idsByDepth.has(depth)) {
-      idsByDepth.set(depth, []);
+  function attachSpouse(backboneId: string, spouseId: string) {
+    if (!spouseChildrenByMember.has(backboneId)) {
+      spouseChildrenByMember.set(backboneId, new Set<string>());
     }
-    idsByDepth.get(depth)?.push(node.id);
+
+    spouseChildrenByMember.get(backboneId)!.add(spouseId);
   }
 
-  const flowNodes: Array<Node<TreeNodeData>> = rawNodes.map((node) => {
-    const depth = depthById.get(node.id) ?? 0;
-    const siblings = idsByDepth.get(depth) ?? [];
-    const order = siblings.indexOf(node.id);
+  for (const edge of spouseEdges) {
+    const sourceInBackbone = backboneMemberIds.has(edge.source);
+    const targetInBackbone = backboneMemberIds.has(edge.target);
+
+    if (sourceInBackbone && !targetInBackbone) {
+      attachSpouse(edge.source, edge.target);
+      continue;
+    }
+
+    if (targetInBackbone && !sourceInBackbone) {
+      attachSpouse(edge.target, edge.source);
+      continue;
+    }
+
+    if (sourceInBackbone && targetInBackbone) {
+      continue;
+    }
+
+    // Fallback: if for some reason neither endpoint is reachable from root via parent edges,
+    // still attach one direction so the spouse node is visible.
+    attachSpouse(edge.source, edge.target);
+  }
+
+  const visited = new Set<string>();
+
+  function buildNode(id: string, kind: MemberNodeKind = "MEMBER"): CollapsibleTreeNodeWithKind {
+    if (visited.has(id)) {
+      return { name: "循环引用", collapsed: false };
+    }
+
+    const node = nodesById.get(id);
+
+    if (!node) {
+      return { name: "未知成员", collapsed: false };
+    }
+
+    visited.add(id);
+
+    const generation = node.paternalGeneration != null ? `${node.paternalGeneration}代` : "代际未定";
+    const birth = node.birthYearMonth ?? "出生未知";
+    const death = node.deathYearMonth ?? (node.aliveStatus === "ALIVE" ? "在世" : "逝世未知");
+    const spouses = node.summary.spouseNames.length > 0 ? node.summary.spouseNames.join("、") : "无";
+
+    const spouseChildren = [...(spouseChildrenByMember.get(id) ?? new Set<string>())].map((spouseId) =>
+      buildNode(spouseId, "SPOUSE"),
+    );
+    const children = [
+      ...(childrenByParent.get(id) ?? []).map((childId) => buildNode(childId, "MEMBER")),
+      ...spouseChildren,
+    ];
 
     return {
-      id: node.id,
-      type: "default",
-      sourcePosition: Position.Right,
-      targetPosition: Position.Left,
-      position: {
-        x: depth * 300,
-        y: order * 120,
+      name: node.fullName,
+      attributes: {
+        memberId: node.id,
+        nodeKind: kind,
+        generation,
+        aliveStatus: aliveStatusLabel(node.aliveStatus),
+        birth,
+        death,
+        spouses,
+        childrenCount: node.summary.childrenCount,
       },
-      data: {
-        fullName: node.fullName,
-        gender: node.gender,
-        paternalGeneration: node.paternalGeneration,
-        birthYearMonth: node.birthYearMonth,
-        birthCalendar: node.birthCalendar,
-        deathYearMonth: node.deathYearMonth,
-        deathCalendar: node.deathCalendar,
-        address: node.address,
-        remark: node.remark,
-        aliveStatus: node.aliveStatus,
-        images: node.images,
-        summary: node.summary,
-      },
-      style: {
-        borderRadius: 16,
-        border: "1px solid var(--border)",
-        background: "#fff",
-        minWidth: 195,
-        padding: "8px 10px",
-        fontSize: "12px",
-      },
+      collapsed: false,
+      children: children.length > 0 ? children : undefined,
     };
-  });
+  }
 
-  const flowEdges: Array<Edge> = rawEdges.map((edge) => ({
-    id: edge.id,
-    source: edge.source,
-    target: edge.target,
-    type: "smoothstep",
-    animated: false,
-    markerEnd: {
-      type: MarkerType.ArrowClosed,
-      color: "#8b4513",
-      width: 20,
-      height: 20,
-    },
-    style: {
-      stroke: "#8b4513",
-      strokeWidth: 1.4,
-    },
-  }));
+  return buildNode(treeData.rootId);
+}
 
-  return {
-    flowNodes,
-    flowEdges,
-  };
+function renderTreeNode(
+  props: CustomNodeElementProps & {
+    onToggleNode?: (memberId: string) => void;
+    onSelectNode?: (memberId: string) => void;
+  },
+) {
+  const { nodeDatum, onToggleNode, onSelectNode } = props;
+  const enhancedNodeDatum = nodeDatum as CollapsibleTreeNode;
+  const memberId = nodeDatum.attributes?.memberId as string | undefined;
+  const nodeKind = nodeDatum.attributes?.nodeKind as MemberNodeKind | undefined;
+  const hasChildren = Number(nodeDatum.attributes?.childrenCount ?? 0) > 0;
+  const isCollapsed = Boolean(enhancedNodeDatum.collapsed);
+  return (
+    <g
+      onClick={() => {
+        if (memberId && onSelectNode) {
+          onSelectNode(memberId);
+        }
+      }}
+      style={{ cursor: memberId ? 'pointer' : 'default' }}
+    >
+      <rect
+        x={-32}
+        y={-58}
+        width={64}
+        height={116}
+        rx={12}
+        ry={12}
+        fill={nodeKind === "SPOUSE" ? "#fff7ed" : "#fff"}
+        stroke={nodeKind === "SPOUSE" ? "#f59e0b" : "#8b4513"}
+        strokeWidth={1.2}
+      />
+      <foreignObject x={-30} y={-56} width={60} height={110}>
+        <div
+          style={{
+            width: "100%",
+            height: "100%",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            textAlign: "center",
+            padding: "0 2px",
+            boxSizing: "border-box",
+            fontFamily: "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+            fontSize: 14,
+            fontWeight: 700,
+            color: "#1f1f1f",
+            lineHeight: 1.1,
+            writingMode: "vertical-rl",
+            textOrientation: "upright",
+            whiteSpace: "nowrap",
+          }}
+        >
+          {nodeDatum.name}
+        </div>
+      </foreignObject>
+      {hasChildren ? (
+        <g
+          transform="translate(-11,44)"
+          onClick={(event) => {
+            event.stopPropagation();
+            if (memberId && onToggleNode) {
+              onToggleNode(memberId);
+            }
+          }}
+          style={{ cursor: "pointer" }}
+        >
+          <rect x={0} y={0} width={24} height={24} rx={8} ry={8} fill="#f8fafc" stroke="#cbd5e1" strokeWidth={1} />
+          <text
+            x={12}
+            y={15}
+            textAnchor="middle"
+            fontSize={12}
+            fontWeight={700}
+            fill="#1f2937"
+            style={{ userSelect: "none" }}
+          >
+            {isCollapsed ? "+" : "-"}
+          </text>
+        </g>
+      ) : null}
+    </g>
+  );
 }
 
 function GenealogyTreeInner() {
@@ -221,11 +307,14 @@ function GenealogyTreeInner() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [treeData, setTreeData] = useState<TreeApiResponse | null>(null);
+  const [collapsedNodeIds, setCollapsedNodeIds] = useState<Set<string>>(new Set());
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [showNodeDetail, setShowNodeDetail] = useState(false);
   const [panelMessage, setPanelMessage] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  const [treeSize, setTreeSize] = useState({ width: 0, height: 0 });
+  const treeCanvasRef = useRef<HTMLDivElement | null>(null);
 
   const [editOpen, setEditOpen] = useState(false);
   const [editForm, setEditForm] = useState<MemberFormState | null>(null);
@@ -266,6 +355,37 @@ function GenealogyTreeInner() {
 
     return () => {
       document.removeEventListener("fullscreenchange", syncFullscreenState);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!treeCanvasRef.current) {
+      return;
+    }
+
+    function updateSize() {
+      const current = treeCanvasRef.current;
+      if (!current) {
+        return;
+      }
+
+      const rect = current.getBoundingClientRect();
+      setTreeSize({ width: rect.width, height: rect.height });
+    }
+
+    updateSize();
+
+    const observer = new ResizeObserver(() => {
+      updateSize();
+    });
+
+    const current = treeCanvasRef.current;
+    if (current) {
+      observer.observe(current);
+    }
+
+    return () => {
+      observer.disconnect();
     };
   }, []);
 
@@ -350,6 +470,13 @@ function GenealogyTreeInner() {
 
   async function refreshSubtree() {
     setReloadToken((prev) => prev + 1);
+
+    const response = await fetch("/api/tree/root", { method: "GET" });
+    const payload = (await response.json().catch(() => null)) as RootResponse | null;
+
+    if (response.ok && payload?.root) {
+      setRootId(payload.root.id);
+    }
   }
 
   async function toggleFullscreen() {
@@ -367,13 +494,26 @@ function GenealogyTreeInner() {
     await container.requestFullscreen();
   }
 
-  const { flowNodes, flowEdges } = useMemo(() => {
-    if (!treeData) {
-      return { flowNodes: [] as Array<Node<TreeNodeData>>, flowEdges: [] as Array<Edge> };
+  const treeHierarchy = useMemo(() => buildTreeHierarchy(treeData), [treeData]);
+
+  const visibleTreeHierarchy = useMemo<CollapsibleTreeNode | undefined>(() => {
+    if (!treeHierarchy) {
+      return undefined;
     }
 
-    return layoutTreeNodes(treeData.nodes, treeData.edges, treeData.rootId);
-  }, [treeData]);
+    function applyCollapse(node: CollapsibleTreeNode): CollapsibleTreeNode {
+      const memberId = node.attributes?.memberId as string | undefined;
+      const collapsed = Boolean(memberId && collapsedNodeIds.has(memberId));
+
+      return {
+        ...node,
+        collapsed,
+        children: collapsed ? undefined : node.children?.map(applyCollapse),
+      };
+    }
+
+    return applyCollapse(treeHierarchy);
+  }, [treeHierarchy, collapsedNodeIds]);
 
   const selectedNode = useMemo(() => {
     if (!treeData || !selectedNodeId) {
@@ -382,6 +522,19 @@ function GenealogyTreeInner() {
 
     return treeData.nodes.find((item) => item.id === selectedNodeId) ?? null;
   }, [treeData, selectedNodeId]);
+
+  const treeTranslate = useMemo(() => {
+    const containerWidth = treeSize.width > 0 ? treeSize.width : typeof window !== "undefined" ? window.innerWidth : 0;
+    return {
+      x: containerWidth > 0 ? Math.round(containerWidth / 2) : 0,
+      y: treeSize.height > 0 ? 60 : 0,
+    };
+  }, [treeSize.width, treeSize.height]);
+
+  const treeKey = useMemo(
+    () => `tree-${treeData?.rootId ?? "empty"}-${treeSize.width}-${treeSize.height}`,
+    [treeData?.rootId, treeSize.width, treeSize.height],
+  );
 
   function openEditDialog() {
     if (!selectedNode) {
@@ -557,6 +710,7 @@ function GenealogyTreeInner() {
         birthYearMonth: spouseForm.birthYearMonth,
         birthCalendar: "SOLAR",
         aliveStatus: "UNKNOWN",
+        paternalGeneration: selectedNode.paternalGeneration,
       },
       createMemberFailedMessage: "新增配偶失败",
       createRelationFailedMessage: "配偶关系创建失败",
@@ -630,29 +784,45 @@ function GenealogyTreeInner() {
           {loading ? (
             <div className="flex h-full items-center justify-center text-sm text-[color:var(--muted)]">家谱树加载中...</div>
           ) : (
-            <ReactFlow
-              nodes={flowNodes.map((node) => ({
-                ...node,
-                data: {
-                  ...node.data,
-                  label: `${node.data.fullName}\n${node.data.paternalGeneration ? `${node.data.paternalGeneration} 代` : "代际未定"}`,
-                },
-              }))}
-              edges={flowEdges}
-              fitView
-              fitViewOptions={{
-                padding: 0.25,
-              }}
-              onNodeClick={(_, node) => {
-                setSelectedNodeId(node.id);
-                setShowNodeDetail(true);
-              }}
-              proOptions={{ hideAttribution: true }}
-            >
-              <MiniMap zoomable pannable className="hidden sm:block" />
-              <Controls />
-              <Background gap={24} color="#efe3d4" />
-            </ReactFlow>
+            <div ref={treeCanvasRef} className="h-full w-full">
+              {treeHierarchy ? (
+                <Tree
+                  key={treeKey}
+                  data={visibleTreeHierarchy}
+                  orientation="vertical"
+                  translate={treeTranslate}
+                  dimensions={treeSize}
+                  collapsible={false}
+                  zoomable
+                  draggable
+                  nodeSize={{ x: 70, y: 134 }}
+                  separation={{ siblings: 1.2, nonSiblings: 2 }}
+                  pathFunc="step"
+                  renderCustomNodeElement={(props) =>
+                    renderTreeNode({
+                      ...props,
+                      onToggleNode: (memberId: string) => {
+                        setCollapsedNodeIds((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(memberId)) {
+                            next.delete(memberId);
+                          } else {
+                            next.add(memberId);
+                          }
+                          return next;
+                        });
+                      },
+                      onSelectNode: (memberId: string) => {
+                        setSelectedNodeId(String(memberId));
+                        setShowNodeDetail(true);
+                      },
+                    })
+                  }
+                />
+              ) : (
+                <div className="flex h-full items-center justify-center text-sm text-[color:var(--muted)]">无可显示的家谱节点。</div>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -758,9 +928,5 @@ function GenealogyTreeInner() {
 }
 
 export function GenealogyTree() {
-  return (
-    <ReactFlowProvider>
-      <GenealogyTreeInner />
-    </ReactFlowProvider>
-  );
+  return <GenealogyTreeInner />;
 }

@@ -51,7 +51,7 @@ export async function findTreeRoot() {
       paternalGeneration: true,
       createdAt: true,
     },
-    orderBy: [{ paternalGeneration: "asc" }, { createdAt: "asc" }],
+    orderBy: [{ createdAt: "asc" }],
   });
 
   if (allMembers.length === 0) {
@@ -60,13 +60,68 @@ export async function findTreeRoot() {
 
   const fatherRelations = await prisma.memberRelation.findMany({
     where: { relationType: "FATHER_OF" },
-    select: { toMemberId: true },
+    select: { fromMemberId: true, toMemberId: true },
   });
 
   const hasFather = new Set(fatherRelations.map((item) => item.toMemberId));
-  const rootCandidate = allMembers.find((member) => !hasFather.has(member.id));
+  const childrenByParent = new Map<string, string[]>();
 
-  return rootCandidate ?? allMembers[0];
+  for (const relation of fatherRelations) {
+    if (!childrenByParent.has(relation.fromMemberId)) {
+      childrenByParent.set(relation.fromMemberId, []);
+    }
+    childrenByParent.get(relation.fromMemberId)?.push(relation.toMemberId);
+  }
+
+  function countDescendants(memberId: string) {
+    const visited = new Set<string>();
+    const queue = [memberId];
+
+    while (queue.length > 0) {
+      const current = queue.shift();
+
+      if (!current) {
+        continue;
+      }
+
+      const children = childrenByParent.get(current) ?? [];
+      for (const childId of children) {
+        if (!visited.has(childId)) {
+          visited.add(childId);
+          queue.push(childId);
+        }
+      }
+    }
+
+    return visited.size;
+  }
+
+  const candidates = [...allMembers].filter((member) => !hasFather.has(member.id));
+  const sortedCandidates = candidates
+    .map((member) => ({
+      member,
+      descendantCount: countDescendants(member.id),
+    }))
+    .sort((a, b) => {
+      if (a.descendantCount !== b.descendantCount) {
+        return b.descendantCount - a.descendantCount;
+      }
+
+      const aHasGeneration = a.member.paternalGeneration != null;
+      const bHasGeneration = b.member.paternalGeneration != null;
+
+      if (aHasGeneration !== bHasGeneration) {
+        return aHasGeneration ? -1 : 1;
+      }
+
+      if (a.member.paternalGeneration !== b.member.paternalGeneration) {
+        return (a.member.paternalGeneration ?? 0) - (b.member.paternalGeneration ?? 0);
+      }
+
+      return a.member.createdAt.getTime() - b.member.createdAt.getTime();
+    });
+
+  return sortedCandidates[0]?.member ?? allMembers[0];
 }
 
 export async function buildPaternalSubtree(rootId: string, maxDepth = 6): Promise<BuildSubtreeResult | null> {
@@ -117,9 +172,51 @@ export async function buildPaternalSubtree(rootId: string, maxDepth = 6): Promis
 
   const memberIds = [...visited];
 
-  const [members, incomingRelations, spouseRelations] = await Promise.all([
+  const spouseRelations = await prisma.memberRelation.findMany({
+    where: {
+      relationType: "SPOUSE_OF",
+      OR: [{ fromMemberId: { in: memberIds } }, { toMemberId: { in: memberIds } }],
+    },
+    select: {
+      fromMemberId: true,
+      toMemberId: true,
+      fromMember: {
+        select: {
+          id: true,
+          fullName: true,
+        },
+      },
+      toMember: {
+        select: {
+          id: true,
+          fullName: true,
+        },
+      },
+    },
+  });
+
+  const memberIdSet = new Set(memberIds);
+  const spouseIds = new Set<string>();
+  const spouseEdges: Array<{ source: string; target: string }> = [];
+
+  for (const relation of spouseRelations) {
+    const fromVisited = memberIdSet.has(relation.fromMemberId);
+    const toVisited = memberIdSet.has(relation.toMemberId);
+
+    if (!fromVisited && !toVisited) {
+      continue;
+    }
+
+    spouseIds.add(relation.fromMemberId);
+    spouseIds.add(relation.toMemberId);
+    spouseEdges.push({ source: relation.fromMemberId, target: relation.toMemberId });
+  }
+
+  const allMemberIds = [...new Set([...memberIds, ...spouseIds])];
+
+  const [members, incomingRelations] = await Promise.all([
     prisma.familyMember.findMany({
-      where: { id: { in: memberIds } },
+      where: { id: { in: allMemberIds } },
       select: {
         id: true,
         fullName: true,
@@ -153,34 +250,12 @@ export async function buildPaternalSubtree(rootId: string, maxDepth = 6): Promis
     prisma.memberRelation.findMany({
       where: {
         relationType: { in: ["FATHER_OF", "MOTHER_OF"] },
-        toMemberId: { in: memberIds },
+        toMemberId: { in: allMemberIds },
       },
       select: {
         relationType: true,
         toMemberId: true,
         fromMember: {
-          select: {
-            id: true,
-            fullName: true,
-          },
-        },
-      },
-    }),
-    prisma.memberRelation.findMany({
-      where: {
-        relationType: "SPOUSE_OF",
-        OR: [{ fromMemberId: { in: memberIds } }, { toMemberId: { in: memberIds } }],
-      },
-      select: {
-        fromMemberId: true,
-        toMemberId: true,
-        fromMember: {
-          select: {
-            id: true,
-            fullName: true,
-          },
-        },
-        toMember: {
           select: {
             id: true,
             fullName: true,
@@ -253,12 +328,21 @@ export async function buildPaternalSubtree(rootId: string, maxDepth = 6): Promis
     },
   }));
 
-  const edges: TreeApiEdge[] = descendantEdges.map((edge) => ({
+  const fatherEdges: TreeApiEdge[] = descendantEdges.map((edge) => ({
     id: `father-${edge.source}-${edge.target}`,
     source: edge.source,
     target: edge.target,
     relationType: "FATHER_OF",
   }));
+
+  const spouseApiEdges: TreeApiEdge[] = spouseEdges.map((edge) => ({
+    id: `spouse-${edge.source}-${edge.target}`,
+    source: edge.source,
+    target: edge.target,
+    relationType: "SPOUSE_OF" as RelationType,
+  }));
+
+  const edges: TreeApiEdge[] = [...fatherEdges, ...spouseApiEdges];
 
   return {
     rootId,
