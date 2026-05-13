@@ -45,6 +45,7 @@ type MemberNodeKind = "MEMBER" | "SPOUSE";
 
 type CollapsibleTreeNodeWithKind = CollapsibleTreeNode & {
   attributes?: (NonNullable<CollapsibleTreeNode["attributes"]> & { nodeKind?: MemberNodeKind }) | undefined;
+  spouses?: TreeSpouseNode[];
 };
 
 type TreeApiResponse = {
@@ -83,6 +84,11 @@ type TreeApiResponse = {
   }>;
 };
 
+type TreeSpouseNode = {
+  id: string;
+  name: string;
+};
+
 type RootResponse = {
   root: {
     id: string;
@@ -105,7 +111,7 @@ function buildTreeHierarchy(treeData: TreeApiResponse | null): CollapsibleTreeNo
 
   const nodesById = new Map(treeData.nodes.map((item) => [item.id, item]));
   const childrenByParent = new Map<string, string[]>();
-  const spousesByMember = new Map<string, string[]>();
+  const spousesByMember = new Map<string, TreeSpouseNode[]>();
 
   const parentEdges = treeData.edges.filter((edge) => edge.relationType === "FATHER_OF" || edge.relationType === "MOTHER_OF");
   const spouseEdges = treeData.edges.filter((edge) => edge.relationType === "SPOUSE_OF");
@@ -119,15 +125,22 @@ function buildTreeHierarchy(treeData: TreeApiResponse | null): CollapsibleTreeNo
   }
 
   for (const edge of spouseEdges) {
-    if (!spousesByMember.has(edge.source)) {
-      spousesByMember.set(edge.source, []);
+    const sourceNode = nodesById.get(edge.source);
+    const targetNode = nodesById.get(edge.target);
+
+    if (!sourceNode || !targetNode) {
+      continue;
     }
-    spousesByMember.get(edge.source)?.push(edge.target);
 
     if (!spousesByMember.has(edge.target)) {
       spousesByMember.set(edge.target, []);
     }
-    spousesByMember.get(edge.target)?.push(edge.source);
+    spousesByMember.get(edge.target)?.push({ id: sourceNode.id, name: sourceNode.fullName });
+
+    if (!spousesByMember.has(edge.source)) {
+      spousesByMember.set(edge.source, []);
+    }
+    spousesByMember.get(edge.source)?.push({ id: targetNode.id, name: targetNode.fullName });
   }
 
   const visited = new Set<string>();
@@ -148,9 +161,9 @@ function buildTreeHierarchy(treeData: TreeApiResponse | null): CollapsibleTreeNo
     const generation = node.paternalGeneration != null ? `${node.paternalGeneration}代` : "代际未定";
     const birth = node.birthYearMonth ?? "出生未知";
     const death = node.deathYearMonth ?? (node.aliveStatus === "ALIVE" ? "在世" : "逝世未知");
-    const spouses = node.summary.spouseNames.length > 0 ? node.summary.spouseNames.join("、") : "无";
 
     const children = (childrenByParent.get(id) ?? []).map((childId) => buildNode(childId, "MEMBER"));
+    const spouses = spousesByMember.get(id) ?? node.summary.spouseNames.map((name) => ({ id: "", name }));
 
     return {
       name: node.fullName,
@@ -161,9 +174,10 @@ function buildTreeHierarchy(treeData: TreeApiResponse | null): CollapsibleTreeNo
         aliveStatus: aliveStatusLabel(node.aliveStatus),
         birth,
         death,
-        spouses,
+        spouses: spouses.length > 0 ? spouses.map((spouse) => spouse.name).join("、") : "无",
         childrenCount: node.summary.childrenCount,
       },
+      spouses,
       collapsed: false,
       children: children.length > 0 ? children : undefined,
     };
@@ -179,14 +193,13 @@ function renderTreeNode(
   },
 ) {
   const { nodeDatum, onToggleNode, onSelectNode } = props;
-  const enhancedNodeDatum = nodeDatum as CollapsibleTreeNode;
+  const enhancedNodeDatum = nodeDatum as CollapsibleTreeNodeWithKind;
   const memberId = nodeDatum.attributes?.memberId as string | undefined;
   const nodeKind = nodeDatum.attributes?.nodeKind as MemberNodeKind | undefined;
-  const spouses = nodeDatum.attributes?.spouses as string | undefined;
   const hasChildren = Number(nodeDatum.attributes?.childrenCount ?? 0) > 0;
   const isCollapsed = Boolean(enhancedNodeDatum.collapsed);
 
-  const spouseNames = spouses && spouses !== "无" ? spouses.split("、") : [];
+  const spouseNodes = enhancedNodeDatum.spouses ?? [];
 
   return (
     <g>
@@ -200,17 +213,17 @@ function renderTreeNode(
         style={{ cursor: memberId ? 'pointer' : 'default' }}
       >
         <rect
-          x={-32}
-          y={-58}
-          width={64}
-          height={116}
-          rx={12}
-          ry={12}
+          x={-28}
+          y={-50}
+          width={56}
+          height={100}
+          rx={10}
+          ry={10}
           fill={nodeKind === "SPOUSE" ? "#fff7ed" : "#fff"}
           stroke={nodeKind === "SPOUSE" ? "#f59e0b" : "#8b4513"}
           strokeWidth={1.2}
         />
-        <foreignObject x={-30} y={-56} width={60} height={110}>
+        <foreignObject x={-26} y={-48} width={52} height={94}>
           <div
             style={{
               width: "100%",
@@ -222,7 +235,7 @@ function renderTreeNode(
               padding: "0 2px",
               boxSizing: "border-box",
               fontFamily: "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
-              fontSize: 14,
+              fontSize: 13,
               fontWeight: 700,
               color: "#1f1f1f",
               lineHeight: 1.1,
@@ -236,7 +249,7 @@ function renderTreeNode(
         </foreignObject>
         {hasChildren ? (
           <g
-            transform="translate(-11,44)"
+            transform="translate(-10,38)"
             onClick={(event) => {
               event.stopPropagation();
               if (memberId && onToggleNode) {
@@ -245,12 +258,12 @@ function renderTreeNode(
             }}
             style={{ cursor: "pointer" }}
           >
-            <rect x={0} y={0} width={24} height={24} rx={8} ry={8} fill="#f8fafc" stroke="#cbd5e1" strokeWidth={1} />
+            <rect x={0} y={0} width={22} height={22} rx={7} ry={7} fill="#f8fafc" stroke="#cbd5e1" strokeWidth={1} />
             <text
-              x={12}
-              y={15}
+              x={11}
+              y={14}
               textAnchor="middle"
-              fontSize={12}
+              fontSize={11}
               fontWeight={700}
               fill="#1f2937"
               style={{ userSelect: "none" }}
@@ -262,10 +275,19 @@ function renderTreeNode(
       </g>
 
       {/* Spouse nodes */}
-      {spouseNames.map((spouseName, index) => (
-        <g key={spouseName} transform={`translate(${80 + index * 70}, 0)`}>
-          <rect x={-32} y={-46} width={64} height={92} rx={12} ry={12} fill="#fff7ed" stroke="#f59e0b" strokeWidth={1.2} />
-          <foreignObject x={-30} y={-44} width={60} height={86}>
+      {spouseNodes.map((spouseNode, index) => (
+        <g
+          key={`${spouseNode.id || spouseNode.name}-${index}`}
+          transform={`translate(${70 + index * 50}, 0)`}
+          onClick={() => {
+            if (spouseNode.id && onSelectNode) {
+              onSelectNode(spouseNode.id);
+            }
+          }}
+          style={{ cursor: spouseNode.id ? "pointer" : "default" }}
+        >
+          <rect x={-28} y={-40} width={46} height={80} rx={10} ry={10} fill="#fff7ed" stroke="#f59e0b" strokeWidth={1.2} />
+          <foreignObject x={-30} y={-38} width={52} height={74}>
             <div
               style={{
                 width: "100%",
@@ -277,7 +299,7 @@ function renderTreeNode(
                 padding: "0 2px",
                 boxSizing: "border-box",
                 fontFamily: "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
                 color: "#92400e",
                 lineHeight: 1.1,
@@ -286,7 +308,7 @@ function renderTreeNode(
                 whiteSpace: "nowrap",
               }}
             >
-              {spouseName}
+              {spouseNode.name}
             </div>
           </foreignObject>
         </g>
@@ -790,8 +812,8 @@ function GenealogyTreeInner() {
                   collapsible={false}
                   zoomable
                   draggable
-                  nodeSize={{ x: 150, y: 134 }}
-                  separation={{ siblings: 1.2, nonSiblings: 2 }}
+                  nodeSize={{ x: 132, y: 118 }}
+                  separation={{ siblings: 1.1, nonSiblings: 1.8 }}
                   pathFunc="step"
                   renderCustomNodeElement={(props) =>
                     renderTreeNode({
