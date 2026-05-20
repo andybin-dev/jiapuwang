@@ -31,7 +31,7 @@ export function LoginForm() {
         return;
       }
 
-      router.push("/members");
+      router.push("/tree");
       router.refresh();
     });
   }

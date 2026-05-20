@@ -60,8 +60,8 @@ export default async function DashboardLayout({
           </form>
         </aside>
 
-        <div className="flex min-h-full flex-col gap-4 lg:gap-6">
-          <div className="flex-1">{children}</div>
+        <div className="flex flex-col gap-4 lg:gap-6">
+          <div>{children}</div>
           <form action="/api/auth/logout" method="post" className="lg:hidden">
             <button
               type="submit"
