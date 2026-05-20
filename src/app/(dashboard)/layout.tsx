@@ -2,13 +2,15 @@ import Link from "next/link";
 
 import { requireAdminSession } from "@/lib/auth";
 
-const navigationItems = [
+const baseNavigationItems = [
   { href: "/tree", label: "家谱树" },
   { href: "/members", label: "成员管理" },
   { href: "/relations", label: "关系管理" },
   { href: "/materials", label: "资料库" },
   { href: "/logs", label: "操作日志" },
 ];
+
+const adminNavItem = { href: "/admins", label: "权限管理" };
 
 export default async function DashboardLayout({
   children,
@@ -28,7 +30,7 @@ export default async function DashboardLayout({
           </div>
 
           <nav className="mt-5 flex gap-2 overflow-x-auto pb-1 lg:mt-6 lg:flex-col lg:overflow-visible lg:pb-0">
-            {navigationItems.map((item) => (
+            {baseNavigationItems.map((item) => (
               <Link
                 key={item.href}
                 href={item.href}
@@ -37,6 +39,15 @@ export default async function DashboardLayout({
                 {item.label}
               </Link>
             ))}
+            {session.role === "SUPER_ADMIN" ? (
+              <Link
+                key={adminNavItem.href}
+                href={adminNavItem.href}
+                className="shrink-0 rounded-2xl border border-transparent px-4 py-2.5 text-sm text-[color:var(--muted)] transition hover:border-[color:var(--border)] hover:bg-white lg:py-3"
+              >
+                {adminNavItem.label}
+              </Link>
+            ) : null}
           </nav>
 
           <form action="/api/auth/logout" method="post" className="mt-8 hidden lg:mt-auto lg:block">

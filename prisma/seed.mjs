@@ -13,11 +13,13 @@ async function main() {
     update: {
       passwordHash,
       displayName: "族谱管理员",
+      role: "SUPER_ADMIN",
     },
     create: {
       username,
       passwordHash,
       displayName: "族谱管理员",
+      role: "SUPER_ADMIN",
     },
   });
 

@@ -1,7 +1,9 @@
+import { requireAdminSession } from "@/lib/auth";
 import { MaterialManagement } from "@/components/materials/material-management";
 import { prisma } from "@/lib/prisma";
 
 export default async function MaterialsPage() {
+  const session = await requireAdminSession();
   const [members, materials] = await Promise.all([
     prisma.familyMember.findMany({
       select: {
@@ -45,5 +47,5 @@ export default async function MaterialsPage() {
     }),
   ]);
 
-  return <MaterialManagement members={members} initialMaterials={materials} />;
+  return <MaterialManagement members={members} initialMaterials={materials} role={session.role} />;
 }

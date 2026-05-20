@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { getSessionFromRequest } from "@/lib/auth";
+import { canWrite, getSessionFromRequest } from "@/lib/auth";
 import { logAdminAction } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { bindMaterialSchema } from "@/lib/validators/material";
@@ -16,6 +16,10 @@ export async function POST(request: NextRequest, context: Context) {
 
   if (!session) {
     return NextResponse.json({ message: "未授权" }, { status: 401 });
+  }
+
+  if (!canWrite(session)) {
+    return NextResponse.json({ message: "无写入权限" }, { status: 403 });
   }
 
   const { id: materialId } = await context.params;
@@ -95,6 +99,10 @@ export async function DELETE(request: NextRequest, context: Context) {
 
   if (!session) {
     return NextResponse.json({ message: "未授权" }, { status: 401 });
+  }
+
+  if (!canWrite(session)) {
+    return NextResponse.json({ message: "无写入权限" }, { status: 403 });
   }
 
   const { id: materialId } = await context.params;

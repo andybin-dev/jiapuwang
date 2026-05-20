@@ -1,8 +1,10 @@
+import { requireAdminSession } from "@/lib/auth";
 import { RelationManagement } from "@/components/relations/relation-management";
 import { relationDetailSelect } from "@/lib/relations";
 import { prisma } from "@/lib/prisma";
 
 export default async function RelationsPage() {
+  const session = await requireAdminSession();
   const [members, relations] = await Promise.all([
     prisma.familyMember.findMany({
       orderBy: [{ paternalGeneration: "asc" }, { fullName: "asc" }],
@@ -19,5 +21,5 @@ export default async function RelationsPage() {
     }),
   ]);
 
-  return <RelationManagement members={members} initialRelations={relations} />;
+  return <RelationManagement members={members} initialRelations={relations} role={session.role} />;
 }

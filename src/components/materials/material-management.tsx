@@ -17,6 +17,8 @@ type MaterialBinding = {
   };
 };
 
+type AdminRole = "SUPER_ADMIN" | "ADMIN" | "EDITOR" | "VIEWER";
+
 type MaterialItem = {
   id: string;
   fileName: string;
@@ -35,6 +37,7 @@ type MaterialItem = {
 type Props = {
   members: MemberOption[];
   initialMaterials: MaterialItem[];
+  role: AdminRole;
 };
 
 function formatFileSize(bytes: number) {
@@ -49,7 +52,7 @@ function formatFileSize(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function MaterialManagement({ members, initialMaterials }: Props) {
+export function MaterialManagement({ members, initialMaterials, role }: Props) {
   const [materials, setMaterials] = useState(initialMaterials);
   const [keyword, setKeyword] = useState("");
   const [uploadingFile, setUploadingFile] = useState<File | null>(null);
@@ -57,6 +60,8 @@ export function MaterialManagement({ members, initialMaterials }: Props) {
   const [bindingMemberByMaterial, setBindingMemberByMaterial] = useState<Record<string, string>>({});
   const [bindingNoteByMaterial, setBindingNoteByMaterial] = useState<Record<string, string>>({});
   const [isPending, startTransition] = useTransition();
+  const canWriteMaterial = role === "SUPER_ADMIN" || role === "ADMIN" || role === "EDITOR";
+  const canDeleteMaterial = role === "SUPER_ADMIN" || role === "ADMIN";
 
   const visibleMaterials = useMemo(() => {
     const trimmedKeyword = keyword.trim().toLowerCase();
@@ -204,29 +209,31 @@ export function MaterialManagement({ members, initialMaterials }: Props) {
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[0.95fr_1.05fr]">
         <div className="space-y-4">
-          <form onSubmit={uploadFile} className="rounded-3xl border border-[color:var(--border)] bg-white p-5">
-            <p className="text-xs tracking-[0.2em] text-[color:var(--muted)]">上传资料</p>
-            <h4 className="mt-2 font-[family-name:var(--font-serif)] text-2xl">新增文件</h4>
+          {canWriteMaterial ? (
+            <form onSubmit={uploadFile} className="rounded-3xl border border-[color:var(--border)] bg-white p-5">
+              <p className="text-xs tracking-[0.2em] text-[color:var(--muted)]">上传资料</p>
+              <h4 className="mt-2 font-[family-name:var(--font-serif)] text-2xl">新增文件</h4>
 
-            <input
-              id="material-upload-input"
-              type="file"
-              onChange={onFileChange}
-              className="mt-4 block w-full rounded-2xl border border-[color:var(--border)] px-3 py-3 text-sm"
-            />
+              <input
+                id="material-upload-input"
+                type="file"
+                onChange={onFileChange}
+                className="mt-4 block w-full rounded-2xl border border-[color:var(--border)] px-3 py-3 text-sm"
+              />
 
-            <p className="mt-3 text-xs text-[color:var(--muted)]">
-              支持：JPG、PNG、WEBP、PDF、TXT、DOC、DOCX，单文件不超过 20MB。
-            </p>
+              <p className="mt-3 text-xs text-[color:var(--muted)]">
+                支持：JPG、PNG、WEBP、PDF、TXT、DOC、DOCX，单文件不超过 20MB。
+              </p>
 
-            <button
-              type="submit"
-              disabled={isPending}
-              className="mt-4 rounded-2xl bg-[color:var(--accent)] px-4 py-3 text-sm font-semibold text-white disabled:opacity-70"
-            >
-              {isPending ? "上传中..." : "上传资料"}
-            </button>
-          </form>
+              <button
+                type="submit"
+                disabled={isPending}
+                className="mt-4 rounded-2xl bg-[color:var(--accent)] px-4 py-3 text-sm font-semibold text-white disabled:opacity-70"
+              >
+                {isPending ? "上传中..." : "上传资料"}
+              </button>
+            </form>
+          ) : null}
 
           <div className="rounded-3xl border border-[color:var(--border)] bg-white p-4">
             <label className="text-sm text-[color:var(--muted)]" htmlFor="material-search">
@@ -274,13 +281,15 @@ export function MaterialManagement({ members, initialMaterials }: Props) {
                     >
                       打开文件
                     </a>
-                    <button
-                      type="button"
-                      onClick={() => deleteMaterial(material)}
-                      className="rounded-xl border border-red-200 px-3 py-2 text-xs text-red-600"
-                    >
-                      删除
-                    </button>
+                    {canDeleteMaterial ? (
+                      <button
+                        type="button"
+                        onClick={() => deleteMaterial(material)}
+                        className="rounded-xl border border-red-200 px-3 py-2 text-xs text-red-600"
+                      >
+                        删除
+                      </button>
+                    ) : null}
                   </div>
                 </div>
 
@@ -300,45 +309,47 @@ export function MaterialManagement({ members, initialMaterials }: Props) {
                   )}
                 </div>
 
-                <div className="mt-4 grid gap-3 lg:grid-cols-[1fr_1fr_auto]">
-                  <select
-                    value={bindingMemberByMaterial[material.id] ?? ""}
-                    onChange={(event) =>
-                      setBindingMemberByMaterial((prev) => ({
-                        ...prev,
-                        [material.id]: event.target.value,
-                      }))
-                    }
-                    className="rounded-2xl border border-[color:var(--border)] px-3 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
-                  >
-                    <option value="">选择要绑定的成员</option>
-                    {members.map((member) => (
-                      <option key={member.id} value={member.id}>
-                        {member.fullName}
-                      </option>
-                    ))}
-                  </select>
+                {canWriteMaterial ? (
+                  <div className="mt-4 grid gap-3 lg:grid-cols-[1fr_1fr_auto]">
+                    <select
+                      value={bindingMemberByMaterial[material.id] ?? ""}
+                      onChange={(event) =>
+                        setBindingMemberByMaterial((prev) => ({
+                          ...prev,
+                          [material.id]: event.target.value,
+                        }))
+                      }
+                      className="rounded-2xl border border-[color:var(--border)] px-3 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
+                    >
+                      <option value="">选择要绑定的成员</option>
+                      {members.map((member) => (
+                        <option key={member.id} value={member.id}>
+                          {member.fullName}
+                        </option>
+                      ))}
+                    </select>
 
-                  <input
-                    value={bindingNoteByMaterial[material.id] ?? ""}
-                    onChange={(event) =>
-                      setBindingNoteByMaterial((prev) => ({
-                        ...prev,
-                        [material.id]: event.target.value,
-                      }))
-                    }
-                    placeholder="绑定备注（可选）"
-                    className="rounded-2xl border border-[color:var(--border)] px-3 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
-                  />
+                    <input
+                      value={bindingNoteByMaterial[material.id] ?? ""}
+                      onChange={(event) =>
+                        setBindingNoteByMaterial((prev) => ({
+                          ...prev,
+                          [material.id]: event.target.value,
+                        }))
+                      }
+                      placeholder="绑定备注（可选）"
+                      className="rounded-2xl border border-[color:var(--border)] px-3 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
+                    />
 
-                  <button
-                    type="button"
-                    onClick={() => bindMember(material)}
-                    className="rounded-2xl bg-[color:var(--accent)] px-4 py-3 text-sm font-semibold text-white"
-                  >
-                    绑定成员
-                  </button>
-                </div>
+                    <button
+                      type="button"
+                      onClick={() => bindMember(material)}
+                      className="rounded-2xl bg-[color:var(--accent)] px-4 py-3 text-sm font-semibold text-white"
+                    >
+                      绑定成员
+                    </button>
+                  </div>
+                ) : null}
               </article>
             ))
           )}

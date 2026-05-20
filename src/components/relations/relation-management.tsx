@@ -9,6 +9,8 @@ type MemberOption = {
   paternalGeneration: number | null;
 };
 
+type AdminRole = "SUPER_ADMIN" | "ADMIN" | "EDITOR" | "VIEWER";
+
 type RelationItem = {
   id: string;
   relationType: "FATHER_OF" | "MOTHER_OF" | "SPOUSE_OF";
@@ -20,6 +22,7 @@ type RelationItem = {
 type Props = {
   members: MemberOption[];
   initialRelations: RelationItem[];
+  role: AdminRole;
 };
 
 function relationLabel(type: RelationItem["relationType"]) {
@@ -33,7 +36,7 @@ function memberLabel(member: MemberOption) {
   return `${member.fullName} · ${generation}`;
 }
 
-export function RelationManagement({ members, initialRelations }: Props) {
+export function RelationManagement({ members, initialRelations, role }: Props) {
   const [relations, setRelations] = useState(initialRelations);
   const [keyword, setKeyword] = useState("");
   const [fromMemberId, setFromMemberId] = useState(members[0]?.id ?? "");
@@ -41,6 +44,8 @@ export function RelationManagement({ members, initialRelations }: Props) {
   const [relationType, setRelationType] = useState<RelationItem["relationType"]>("FATHER_OF");
   const [feedback, setFeedback] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
+  const canWriteRelation = role === "SUPER_ADMIN" || role === "ADMIN" || role === "EDITOR";
+  const canDeleteRelation = role === "SUPER_ADMIN" || role === "ADMIN";
 
   const visibleRelations = useMemo(() => {
     const trimmedKeyword = keyword.trim().toLowerCase();
@@ -154,13 +159,15 @@ export function RelationManagement({ members, initialRelations }: Props) {
                   <p className="mt-2 text-sm text-[color:var(--muted)]">
                     {relation.fromMember.fullName} → {relation.toMember.fullName}
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(relation)}
-                    className="mt-3 rounded-xl border border-red-200 px-3 py-2 text-xs text-red-600"
-                  >
-                    删除
-                  </button>
+                  {canDeleteRelation ? (
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(relation)}
+                      className="mt-3 rounded-xl border border-red-200 px-3 py-2 text-xs text-red-600"
+                    >
+                      删除
+                    </button>
+                  ) : null}
                 </article>
               ))
             )}
@@ -190,13 +197,15 @@ export function RelationManagement({ members, initialRelations }: Props) {
                       <td className="px-4 py-3 text-[color:var(--muted)]">{relation.fromMember.fullName}</td>
                       <td className="px-4 py-3 text-[color:var(--muted)]">{relation.toMember.fullName}</td>
                       <td className="px-4 py-3">
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(relation)}
-                          className="rounded-xl border border-red-200 px-3 py-2 text-xs text-red-600"
-                        >
-                          删除
-                        </button>
+                        {canDeleteRelation ? (
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(relation)}
+                            className="rounded-xl border border-red-200 px-3 py-2 text-xs text-red-600"
+                          >
+                            删除
+                          </button>
+                        ) : null}
                       </td>
                     </tr>
                   ))
@@ -206,11 +215,12 @@ export function RelationManagement({ members, initialRelations }: Props) {
           </div>
         </div>
 
-        <div className="rounded-3xl border border-[color:var(--border)] bg-white p-5">
-          <p className="text-xs tracking-[0.2em] text-[color:var(--muted)]">新增关系</p>
-          <h4 className="mt-2 font-[family-name:var(--font-serif)] text-2xl">录入成员关系</h4>
+        {canWriteRelation ? (
+          <div className="rounded-3xl border border-[color:var(--border)] bg-white p-5">
+            <p className="text-xs tracking-[0.2em] text-[color:var(--muted)]">新增关系</p>
+            <h4 className="mt-2 font-[family-name:var(--font-serif)] text-2xl">录入成员关系</h4>
 
-          <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+            <form onSubmit={handleSubmit} className="mt-5 space-y-4">
             <label className="block text-sm text-[color:var(--muted)]">
               关系类型
               <select
@@ -269,6 +279,7 @@ export function RelationManagement({ members, initialRelations }: Props) {
             </p>
           ) : null}
         </div>
+        ) : null}
       </div>
     </section>
   );

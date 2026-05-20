@@ -33,8 +33,11 @@ type MemberItem = {
   images: MemberImageItem[];
 };
 
+type AdminRole = "SUPER_ADMIN" | "ADMIN" | "EDITOR" | "VIEWER";
+
 type Props = {
   initialMembers: MemberItem[];
+  role: AdminRole;
 };
 
 type FormState = {
@@ -136,7 +139,7 @@ function materialFileUrl(materialId: string) {
   return `/api/materials/${materialId}/file`;
 }
 
-export function MemberManagement({ initialMembers }: Props) {
+export function MemberManagement({ initialMembers, role }: Props) {
   const [members, setMembers] = useState(initialMembers);
   const [keyword, setKeyword] = useState("");
   const [formState, setFormState] = useState<FormState>(emptyFormState);
@@ -172,6 +175,8 @@ export function MemberManagement({ initialMembers }: Props) {
   const { deleteMember } = useMemberDeleteAction();
   const { createRelatedMember } = useMemberRelationActions();
   const { upsertMember } = useMemberUpsertAction();
+  const canWriteMember = role === "SUPER_ADMIN" || role === "ADMIN" || role === "EDITOR";
+  const canDeleteMember = role === "SUPER_ADMIN" || role === "ADMIN";
   const editingMember = useMemo(() => {
     if (!editingId) {
       return null;
@@ -499,13 +504,15 @@ export function MemberManagement({ initialMembers }: Props) {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={openCreateMemberDialog}
-          className="rounded-2xl bg-[color:var(--accent)] px-4 py-3 text-sm font-semibold text-white"
-        >
-          新增成员
-        </button>
+        {canWriteMember ? (
+          <button
+            type="button"
+            onClick={openCreateMemberDialog}
+            className="rounded-2xl bg-[color:var(--accent)] px-4 py-3 text-sm font-semibold text-white"
+          >
+            新增成员
+          </button>
+        ) : null}
       </div>
 
       <div className="mt-6 space-y-6">
@@ -555,20 +562,24 @@ export function MemberManagement({ initialMembers }: Props) {
                     >
                       查看详情
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => fillForEdit(member)}
-                      className="rounded-xl border border-[color:var(--border)] px-3 py-2 text-xs text-[color:var(--foreground)]"
-                    >
-                      编辑
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(member)}
-                      className="rounded-xl border border-red-200 px-3 py-2 text-xs text-red-600"
-                    >
-                      删除
-                    </button>
+                    {canWriteMember ? (
+                      <button
+                        type="button"
+                        onClick={() => fillForEdit(member)}
+                        className="rounded-xl border border-[color:var(--border)] px-3 py-2 text-xs text-[color:var(--foreground)]"
+                      >
+                        编辑
+                      </button>
+                    ) : null}
+                    {canDeleteMember ? (
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(member)}
+                        className="rounded-xl border border-red-200 px-3 py-2 text-xs text-red-600"
+                      >
+                        删除
+                      </button>
+                    ) : null}
                   </div>
                 </article>
               ))
@@ -621,20 +632,24 @@ export function MemberManagement({ initialMembers }: Props) {
                           >
                             详情
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => fillForEdit(member)}
-                            className="rounded-xl border border-[color:var(--border)] px-3 py-2 text-xs text-[color:var(--foreground)]"
-                          >
-                            编辑
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(member)}
-                            className="rounded-xl border border-red-200 px-3 py-2 text-xs text-red-600"
-                          >
-                            删除
-                          </button>
+                          {canWriteMember ? (
+                            <button
+                              type="button"
+                              onClick={() => fillForEdit(member)}
+                              className="rounded-xl border border-[color:var(--border)] px-3 py-2 text-xs text-[color:var(--foreground)]"
+                            >
+                              编辑
+                            </button>
+                          ) : null}
+                          {canDeleteMember ? (
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(member)}
+                              className="rounded-xl border border-red-200 px-3 py-2 text-xs text-red-600"
+                            >
+                              删除
+                            </button>
+                          ) : null}
                         </div>
                       </td>
                     </tr>
@@ -719,34 +734,42 @@ export function MemberManagement({ initialMembers }: Props) {
         actions={
           detailMember ? (
             <>
-              <button
-                type="button"
-                onClick={() => fillForEdit(detailMember)}
-                className="rounded-xl border border-[color:var(--border)] px-3 py-2 text-xs text-[color:var(--foreground)]"
-              >
-                编辑成员
-              </button>
-              <button
-                type="button"
-                onClick={() => openAddChildDialog(detailMember)}
-                className="rounded-xl bg-[color:var(--accent)] px-3 py-2 text-xs text-white"
-              >
-                添加子女
-              </button>
-              <button
-                type="button"
-                onClick={() => openAddSpouseDialog(detailMember)}
-                className="rounded-xl bg-[color:var(--accent-strong)] px-3 py-2 text-xs text-white"
-              >
-                添加配偶
-              </button>
-              <button
-                type="button"
-                onClick={() => handleDelete(detailMember)}
-                className="rounded-xl border border-red-200 px-3 py-2 text-xs text-red-600"
-              >
-                删除成员
-              </button>
+              {canWriteMember ? (
+                <button
+                  type="button"
+                  onClick={() => fillForEdit(detailMember)}
+                  className="rounded-xl border border-[color:var(--border)] px-3 py-2 text-xs text-[color:var(--foreground)]"
+                >
+                  编辑成员
+                </button>
+              ) : null}
+              {canWriteMember ? (
+                <button
+                  type="button"
+                  onClick={() => openAddChildDialog(detailMember)}
+                  className="rounded-xl bg-[color:var(--accent)] px-3 py-2 text-xs text-white"
+                >
+                  添加子女
+                </button>
+              ) : null}
+              {canWriteMember ? (
+                <button
+                  type="button"
+                  onClick={() => openAddSpouseDialog(detailMember)}
+                  className="rounded-xl bg-[color:var(--accent-strong)] px-3 py-2 text-xs text-white"
+                >
+                  添加配偶
+                </button>
+              ) : null}
+              {canDeleteMember ? (
+                <button
+                  type="button"
+                  onClick={() => handleDelete(detailMember)}
+                  className="rounded-xl border border-red-200 px-3 py-2 text-xs text-red-600"
+                >
+                  删除成员
+                </button>
+              ) : null}
             </>
           ) : null
         }

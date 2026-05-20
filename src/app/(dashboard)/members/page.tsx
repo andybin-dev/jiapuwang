@@ -1,7 +1,9 @@
+import { requireAdminSession } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { MemberManagement } from "@/components/members/member-management";
 
 export default async function MembersPage() {
+  const session = await requireAdminSession();
   const rawMembers = await prisma.familyMember.findMany({
     include: {
       materialBindings: {
@@ -45,5 +47,5 @@ export default async function MembersPage() {
     };
   });
 
-  return <MemberManagement initialMembers={members} />;
+  return <MemberManagement initialMembers={members} role={session.role} />;
 }

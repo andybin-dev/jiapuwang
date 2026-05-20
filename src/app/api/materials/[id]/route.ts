@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { getSessionFromRequest } from "@/lib/auth";
+import { canDelete, getSessionFromRequest } from "@/lib/auth";
 import { logAdminAction } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { removeStoredFile } from "@/lib/storage/materials";
@@ -17,6 +17,10 @@ export async function DELETE(request: NextRequest, context: Context) {
 
   if (!session) {
     return NextResponse.json({ message: "未授权" }, { status: 401 });
+  }
+
+  if (!canDelete(session)) {
+    return NextResponse.json({ message: "无删除权限" }, { status: 403 });
   }
 
   const { id } = await context.params;

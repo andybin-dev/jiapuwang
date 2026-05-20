@@ -6,11 +6,32 @@ import type { NextRequest, NextResponse } from "next/server";
 const AUTH_COOKIE_NAME = "family_admin_session";
 const SESSION_DURATION_SECONDS = 60 * 60 * 8;
 
+export type AdminRole = "SUPER_ADMIN" | "ADMIN" | "EDITOR" | "VIEWER";
+
 export type AdminSession = {
   adminId: string;
   username: string;
-  role: "ADMIN";
+  role: AdminRole;
 };
+
+const ROLE_HIERARCHY: Record<AdminRole, number> = {
+  SUPER_ADMIN: 4,
+  ADMIN: 3,
+  EDITOR: 2,
+  VIEWER: 1,
+};
+
+export function canWrite(session: AdminSession) {
+  return ROLE_HIERARCHY[session.role] >= ROLE_HIERARCHY.EDITOR;
+}
+
+export function canDelete(session: AdminSession) {
+  return ROLE_HIERARCHY[session.role] >= ROLE_HIERARCHY.ADMIN;
+}
+
+export function canManageAdmins(session: AdminSession) {
+  return session.role === "SUPER_ADMIN";
+}
 
 function getAuthSecret() {
   const secret = process.env.AUTH_SECRET;
@@ -60,10 +81,12 @@ async function verifyToken(token?: string) {
   try {
     const { payload } = await jwtVerify(token, getAuthSecret());
 
+    const validRoles: AdminRole[] = ["SUPER_ADMIN", "ADMIN", "EDITOR", "VIEWER"];
+
     if (
       typeof payload.adminId !== "string" ||
       typeof payload.username !== "string" ||
-      payload.role !== "ADMIN"
+      !validRoles.includes(payload.role as AdminRole)
     ) {
       return null;
     }
@@ -71,7 +94,7 @@ async function verifyToken(token?: string) {
     return {
       adminId: payload.adminId,
       username: payload.username,
-      role: "ADMIN",
+      role: payload.role as AdminRole,
     } satisfies AdminSession;
   } catch {
     return null;
