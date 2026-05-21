@@ -295,9 +295,17 @@ function renderTreeNode(
   );
 }
 
+type MemberOption = {
+  id: string;
+  fullName: string;
+  paternalGeneration: number | null;
+};
+
 function GenealogyTreeInner() {
   const treeSectionRef = useRef<HTMLElement | null>(null);
-  const [rootId, setRootId] = useState<string | null>(null);
+  const [autoRootId, setAutoRootId] = useState<string | null>(null);
+  const [selectedRootId, setSelectedRootId] = useState<string | null>(null);
+  const [allMembers, setAllMembers] = useState<MemberOption[]>([]);
   const [depth, setDepth] = useState(5);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -391,26 +399,38 @@ function GenealogyTreeInner() {
       setLoading(true);
       setError(null);
 
-      const response = await fetch("/api/tree/root", { method: "GET" });
-      const payload = (await response.json().catch(() => null)) as RootResponse | null;
+      const [rootResponse, membersResponse] = await Promise.all([
+        fetch("/api/tree/root", { method: "GET" }),
+        fetch("/api/members?pageSize=100", { method: "GET" }),
+      ]);
+
+      const rootPayload = (await rootResponse.json().catch(() => null)) as RootResponse | null;
+      const membersPayload = (await membersResponse.json().catch(() => null)) as {
+        items: Array<{ id: string; fullName: string; paternalGeneration: number | null }>;
+      } | null;
 
       if (!active) {
         return;
       }
 
-      if (!response.ok) {
+      if (!rootResponse.ok) {
         setError("根节点加载失败，请检查登录状态。");
         setLoading(false);
         return;
       }
 
-      if (!payload?.root) {
+      if (!rootPayload?.root) {
         setError("当前没有成员数据，无法生成家谱树。");
         setLoading(false);
         return;
       }
 
-      setRootId(payload.root.id);
+      if (membersPayload?.items) {
+        setAllMembers(membersPayload.items);
+      }
+
+      setAutoRootId(rootPayload.root.id);
+      setSelectedRootId(rootPayload.root.id);
     }
 
     initRoot();
@@ -421,7 +441,7 @@ function GenealogyTreeInner() {
   }, []);
 
   useEffect(() => {
-    if (!rootId) {
+    if (!selectedRootId) {
       return;
     }
 
@@ -431,7 +451,7 @@ function GenealogyTreeInner() {
       setLoading(true);
       setError(null);
 
-      const response = await fetch(`/api/tree/subtree/${rootId}?depth=${depth}`, { method: "GET" });
+      const response = await fetch(`/api/tree/subtree/${selectedRootId}?depth=${depth}`, { method: "GET" });
       const payload = (await response.json().catch(() => null)) as TreeApiResponse | null;
 
       if (!active) {
@@ -461,7 +481,7 @@ function GenealogyTreeInner() {
     return () => {
       active = false;
     };
-  }, [depth, reloadToken, rootId]);
+  }, [depth, reloadToken, selectedRootId]);
 
   async function refreshSubtree() {
     setReloadToken((prev) => prev + 1);
@@ -470,7 +490,9 @@ function GenealogyTreeInner() {
     const payload = (await response.json().catch(() => null)) as RootResponse | null;
 
     if (response.ok && payload?.root) {
-      setRootId(payload.root.id);
+      setAutoRootId(payload.root.id);
+      // Only update selected root if user hasn't manually picked a different one
+      setSelectedRootId((prev) => (prev && prev !== payload.root.id ? prev : payload.root.id));
     }
   }
 
@@ -733,7 +755,29 @@ function GenealogyTreeInner() {
           <p className="text-xs tracking-[0.24em] text-[color:var(--muted)]">家谱树</p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="text-sm text-[color:var(--muted)]" htmlFor="tree-root-select">
+            根节点
+          </label>
+          <select
+            id="tree-root-select"
+            value={selectedRootId ?? ""}
+            onChange={(event) => {
+              const newRootId = event.target.value;
+              if (newRootId && newRootId !== selectedRootId) {
+                setSelectedRootId(newRootId);
+              }
+            }}
+            className="rounded-xl border border-[color:var(--border)] bg-white px-3 py-2 text-sm max-w-[200px] truncate"
+          >
+            {allMembers.map((member) => (
+              <option key={member.id} value={member.id}>
+                {member.fullName}
+                {member.id === autoRootId ? "（推荐）" : ""}
+              </option>
+            ))}
+          </select>
+
           <label className="text-sm text-[color:var(--muted)]" htmlFor="tree-depth">
             展开深度
           </label>
