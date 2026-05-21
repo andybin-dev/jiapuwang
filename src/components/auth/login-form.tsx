@@ -47,7 +47,7 @@ export function LoginForm() {
           required
           className="rounded-2xl border border-[color:var(--border)] bg-white px-4 py-3 text-base text-[color:var(--foreground)] outline-none transition focus:border-[color:var(--accent)]"
           placeholder="请输入账号"
-          defaultValue="admin"
+          defaultValue=""
         />
       </label>
 
@@ -60,7 +60,7 @@ export function LoginForm() {
           required
           className="rounded-2xl border border-[color:var(--border)] bg-white px-4 py-3 text-base text-[color:var(--foreground)] outline-none transition focus:border-[color:var(--accent)]"
           placeholder="请输入密码"
-          defaultValue="ChangeMe123!"
+          defaultValue=""
         />
       </label>
 

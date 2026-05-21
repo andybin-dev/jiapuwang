@@ -124,7 +124,7 @@ export async function findTreeRoot() {
   return sortedCandidates[0]?.member ?? allMembers[0];
 }
 
-export async function buildPaternalSubtree(rootId: string, maxDepth = 6): Promise<BuildSubtreeResult | null> {
+export async function buildPaternalSubtree(rootId: string, maxDepth: number | null = null): Promise<BuildSubtreeResult | null> {
   const rootMember = await prisma.familyMember.findUnique({
     where: { id: rootId },
     select: { id: true },
@@ -141,13 +141,13 @@ export async function buildPaternalSubtree(rootId: string, maxDepth = 6): Promis
   while (queue.length > 0) {
     const item = queue.shift();
 
-    if (!item || visited.has(item.id) || item.depth > maxDepth) {
+    if (!item || visited.has(item.id) || (maxDepth !== null && item.depth > maxDepth)) {
       continue;
     }
 
     visited.add(item.id);
 
-    if (item.depth === maxDepth) {
+    if (maxDepth !== null && item.depth === maxDepth) {
       continue;
     }
 

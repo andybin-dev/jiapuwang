@@ -2,7 +2,8 @@
 
 import Tree from "react-d3-tree";
 import type { CustomNodeElementProps, RawNodeDatum } from "react-d3-tree";
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toPng } from "html-to-image";
 import { AddChildDialog, AddSpouseDialog, ChildFormState, SpouseFormState } from "@/components/members/relation-dialogs";
 import { MemberDetailModal } from "@/components/members/member-detail-modal";
 import { MemberFormModal, MemberFormState } from "@/components/members/member-form-modal";
@@ -132,7 +133,7 @@ function buildTreeHierarchy(treeData: TreeApiResponse | null): CollapsibleTreeNo
 
   const visited = new Set<string>();
 
-  function buildNode(id: string, kind: MemberNodeKind = "MEMBER"): CollapsibleTreeNodeWithKind {
+  function buildNode(id: string, kind: MemberNodeKind = "MEMBER", depth = 0): CollapsibleTreeNodeWithKind {
     if (visited.has(id)) {
       return { name: "循环引用", collapsed: false };
     }
@@ -145,12 +146,12 @@ function buildTreeHierarchy(treeData: TreeApiResponse | null): CollapsibleTreeNo
 
     visited.add(id);
 
-    const generation = node.paternalGeneration != null ? `${node.paternalGeneration}代` : "代际未定";
+    const generation = `${depth + 1}代`;
     const birth = node.birthYearMonth ?? "出生未知";
     const death = node.deathYearMonth ?? (node.aliveStatus === "ALIVE" ? "在世" : "逝世未知");
     const spouses = node.summary.spouseNames.length > 0 ? node.summary.spouseNames.join("、") : "无";
 
-    const children = (childrenByParent.get(id) ?? []).map((childId) => buildNode(childId, "MEMBER"));
+    const children = (childrenByParent.get(id) ?? []).map((childId) => buildNode(childId, "MEMBER", depth + 1));
 
     return {
       name: node.fullName,
@@ -158,6 +159,7 @@ function buildTreeHierarchy(treeData: TreeApiResponse | null): CollapsibleTreeNo
         memberId: node.id,
         nodeKind: kind,
         generation,
+        generationNumber: depth + 1,
         aliveStatus: aliveStatusLabel(node.aliveStatus),
         birth,
         death,
@@ -210,6 +212,25 @@ function renderTreeNode(
           stroke={nodeKind === "SPOUSE" ? "#f59e0b" : "#8b4513"}
           strokeWidth={1.2}
         />
+        <foreignObject x={10} y={-52} width={20} height={16}>
+          <div
+            style={{
+              width: "100%",
+              height: "100%",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "flex-end",
+              fontSize: 8,
+              fontWeight: 400,
+              color: "#374151",
+              lineHeight: 1,
+              userSelect: "none",
+              fontFamily: "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+            }}
+          >
+            {String(nodeDatum.attributes?.generationNumber ?? "")}代
+          </div>
+        </foreignObject>
         <foreignObject x={-30} y={-56} width={60} height={110}>
           <div
             style={{
@@ -236,7 +257,7 @@ function renderTreeNode(
         </foreignObject>
         {hasChildren ? (
           <g
-            transform="translate(-11,44)"
+            transform="translate(-11,42)"
             onClick={(event) => {
               event.stopPropagation();
               if (memberId && onToggleNode) {
@@ -264,8 +285,28 @@ function renderTreeNode(
       {/* Spouse nodes */}
       {spouseNames.map((spouseName, index) => (
         <g key={spouseName} transform={`translate(${80 + index * 70}, 0)`}>
-          <rect x={-32} y={-46} width={64} height={92} rx={12} ry={12} fill="#fff7ed" stroke="#f59e0b" strokeWidth={1.2} />
-          <foreignObject x={-30} y={-44} width={60} height={86}>
+          <line x1={-48} y1={0} x2={-32} y2={0} stroke="#8b4513" strokeWidth={1} strokeLinecap="round" />
+          <rect x={-32} y={-58} width={64} height={116} rx={12} ry={12} fill="#fff" stroke="#8b4513" strokeWidth={1.2} />
+          <foreignObject x={10} y={-52} width={20} height={16}>
+            <div
+              style={{
+                width: "100%",
+                height: "100%",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "flex-end",
+                fontSize: 8,
+                fontWeight: 400,
+                color: "#374151",
+                lineHeight: 1,
+                userSelect: "none",
+                fontFamily: "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+              }}
+            >
+              {String(nodeDatum.attributes?.generationNumber ?? "")}代
+            </div>
+          </foreignObject>
+          <foreignObject x={-30} y={-56} width={60} height={110}>
             <div
               style={{
                 width: "100%",
@@ -277,9 +318,9 @@ function renderTreeNode(
                 padding: "0 2px",
                 boxSizing: "border-box",
                 fontFamily: "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
-                fontSize: 12,
-                fontWeight: 600,
-                color: "#92400e",
+                fontSize: 14,
+                fontWeight: 700,
+                color: "#1f1f1f",
                 lineHeight: 1.1,
                 writingMode: "vertical-rl",
                 textOrientation: "upright",
@@ -306,7 +347,7 @@ function GenealogyTreeInner() {
   const [autoRootId, setAutoRootId] = useState<string | null>(null);
   const [selectedRootId, setSelectedRootId] = useState<string | null>(null);
   const [allMembers, setAllMembers] = useState<MemberOption[]>([]);
-  const [depth, setDepth] = useState(5);
+  const [depth, setDepth] = useState<string>("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [treeData, setTreeData] = useState<TreeApiResponse | null>(null);
@@ -348,6 +389,31 @@ function GenealogyTreeInner() {
     birthYearMonth: "",
   });
   const [savingSpouse, setSavingSpouse] = useState(false);
+
+  // Root selector search state
+  const [rootSearchQuery, setRootSearchQuery] = useState("");
+  const [rootDropdownOpen, setRootDropdownOpen] = useState(false);
+  const rootDropdownRef = useRef<HTMLDivElement | null>(null);
+
+  // Filtered members for root selector
+  const filteredRootMembers = useMemo(() => {
+    const query = rootSearchQuery.trim().toLowerCase();
+    if (!query) return allMembers;
+    return allMembers.filter((m) => m.fullName.toLowerCase().includes(query));
+  }, [allMembers, rootSearchQuery]);
+
+  // Close root dropdown on outside click
+  useEffect(() => {
+    if (!rootDropdownOpen) return;
+    function handleClick(e: MouseEvent) {
+      if (rootDropdownRef.current && !rootDropdownRef.current.contains(e.target as Node)) {
+        setRootDropdownOpen(false);
+        setRootSearchQuery("");
+      }
+    }
+    document.addEventListener("mousedown", handleClick);
+    return () => document.removeEventListener("mousedown", handleClick);
+  }, [rootDropdownOpen]);
 
   useEffect(() => {
     function syncFullscreenState() {
@@ -510,6 +576,41 @@ function GenealogyTreeInner() {
 
     await container.requestFullscreen();
   }
+
+  const exportTreeAsImage = useCallback(async () => {
+    const element = treeCanvasRef.current;
+    if (!element) {
+      return;
+    }
+
+    // Find the SVG rendered by react-d3-tree
+    const svgElement = element.querySelector("svg");
+    if (!svgElement) {
+      setPanelMessage("无可导出的家谱树内容。");
+      return;
+    }
+
+    setPanelMessage("正在导出图片...");
+
+    try {
+      const dataUrl = await toPng(svgElement as unknown as HTMLElement, {
+        quality: 1,
+        pixelRatio: 2,
+        backgroundColor: "#ffffff",
+      });
+
+      const link = document.createElement("a");
+      const now = new Date();
+      const dateStr = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
+      link.download = `家谱树-${dateStr}.png`;
+      link.href = dataUrl;
+      link.click();
+
+      setPanelMessage("家谱树图片已导出。");
+    } catch {
+      setPanelMessage("导出图片失败，请重试。");
+    }
+  }, []);
 
   const treeHierarchy = useMemo(() => buildTreeHierarchy(treeData), [treeData]);
 
@@ -759,36 +860,74 @@ function GenealogyTreeInner() {
           <label className="text-sm text-[color:var(--muted)]" htmlFor="tree-root-select">
             根节点
           </label>
-          <select
-            id="tree-root-select"
-            value={selectedRootId ?? ""}
-            onChange={(event) => {
-              const newRootId = event.target.value;
-              if (newRootId && newRootId !== selectedRootId) {
-                setSelectedRootId(newRootId);
+          <div ref={rootDropdownRef} className="relative z-50 overflow-visible">
+            <input
+              id="tree-root-select"
+              type="text"
+              placeholder="搜索成员..."
+              value={
+                rootDropdownOpen
+                  ? rootSearchQuery
+                  : (allMembers.find((m) => m.id === selectedRootId)?.fullName ?? "")
               }
-            }}
-            className="rounded-xl border border-[color:var(--border)] bg-white px-3 py-2 text-sm max-w-[200px] truncate"
-          >
-            {allMembers.map((member) => (
-              <option key={member.id} value={member.id}>
-                {member.fullName}
-                {member.id === autoRootId ? "（推荐）" : ""}
-              </option>
-            ))}
-          </select>
+              onChange={(e) => {
+                setRootSearchQuery(e.target.value);
+                setRootDropdownOpen(true);
+              }}
+              onFocus={() => {
+                setRootSearchQuery("");
+                setRootDropdownOpen(true);
+              }}
+              className="rounded-xl border border-[color:var(--border)] bg-white px-3 py-2 text-sm w-[100px] outline-none focus:border-[color:var(--accent)] transition-colors"
+            />
+            {rootDropdownOpen && (
+              <div className="absolute left-0 top-full mt-1 z-[9999] max-h-[240px] w-[260px] overflow-y-auto rounded-xl border border-[color:var(--border)] bg-white shadow-lg">
+                {filteredRootMembers.length === 0 ? (
+                  <div className="px-3 py-2 text-sm text-[color:var(--muted)]">无匹配成员</div>
+                ) : (
+                  filteredRootMembers.map((member) => (
+                    <button
+                      key={member.id}
+                      type="button"
+                      onClick={() => {
+                        if (member.id !== selectedRootId) {
+                          setSelectedRootId(member.id);
+                        }
+                        setRootDropdownOpen(false);
+                        setRootSearchQuery("");
+                      }}
+                      className={`flex w-full items-center justify-between px-3 py-2 text-sm text-left transition-colors hover:bg-orange-50 ${
+                        member.id === selectedRootId ? "bg-orange-50 text-[color:var(--accent)] font-medium" : ""
+                      }`}
+                    >
+                      <span>{member.fullName}</span>
+                      <span className="flex items-center gap-1">
+                        {member.paternalGeneration != null && (
+                          <span className="text-xs text-[color:var(--muted)]">{member.paternalGeneration}代</span>
+                        )}
+                        {member.id === autoRootId && (
+                          <span className="text-xs text-[color:var(--accent)] font-medium">推荐</span>
+                        )}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
 
           <label className="text-sm text-[color:var(--muted)]" htmlFor="tree-depth">
-            展开深度
+            深度
           </label>
           <select
             id="tree-depth"
             value={depth}
-            onChange={(event) => setDepth(Number(event.target.value))}
+            onChange={(event) => setDepth(event.target.value)}
             className="rounded-xl border border-[color:var(--border)] bg-white px-3 py-2 text-sm"
           >
-            {[2, 3, 4, 5, 6, 7, 8].map((value) => (
-              <option key={value} value={value}>
+            <option value="all">全部</option>
+            {Array.from({ length: 16 }, (_, index) => 5 + index).map((value) => (
+              <option key={value} value={String(value)}>
                 {value} 层
               </option>
             ))}
@@ -811,15 +950,27 @@ function GenealogyTreeInner() {
           className="relative h-[430px] overflow-hidden rounded-[24px] border border-[color:var(--border)] bg-white sm:h-[560px] lg:h-[680px] data-[fullscreen=true]:h-screen data-[fullscreen=true]:rounded-none data-[fullscreen=true]:border-0"
           data-fullscreen={isFullscreen}
         >
-          <button
-            type="button"
-            onClick={() => {
-              void toggleFullscreen();
-            }}
-            className="absolute right-3 top-3 z-20 rounded-xl border border-[color:var(--border)] bg-white/95 px-3 py-2 text-xs font-medium text-[color:var(--foreground)] shadow-sm transition hover:border-[color:var(--accent)]"
-          >
-            {isFullscreen ? "退出全屏" : "全屏查看"}
-          </button>
+          <div className="absolute right-3 top-3 z-20 flex gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                void exportTreeAsImage();
+              }}
+              disabled={loading || !treeHierarchy}
+              className="rounded-xl border border-[color:var(--border)] bg-white/95 px-3 py-2 text-xs font-medium text-[color:var(--foreground)] shadow-sm transition hover:border-[color:var(--accent)] disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              导出图片
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void toggleFullscreen();
+              }}
+              className="rounded-xl border border-[color:var(--border)] bg-white/95 px-3 py-2 text-xs font-medium text-[color:var(--foreground)] shadow-sm transition hover:border-[color:var(--accent)]"
+            >
+              {isFullscreen ? "退出全屏" : "全屏查看"}
+            </button>
+          </div>
           {loading ? (
             <div className="flex h-full items-center justify-center text-sm text-[color:var(--muted)]">家谱树加载中...</div>
           ) : (

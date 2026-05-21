@@ -17,8 +17,16 @@ export async function GET(request: NextRequest, context: Context) {
   }
 
   const { memberId } = await context.params;
-  const depthRaw = Number(request.nextUrl.searchParams.get("depth") ?? "5");
-  const depth = Math.min(Math.max(Number.isNaN(depthRaw) ? 5 : depthRaw, 1), 8);
+  const depthParam = request.nextUrl.searchParams.get("depth");
+  const depth = depthParam === "all" || depthParam === null
+    ? null
+    : (() => {
+        const parsed = Number(depthParam);
+        if (Number.isNaN(parsed)) {
+          return null;
+        }
+        return Math.min(Math.max(parsed, 5), 20);
+      })();
 
   const tree = await buildPaternalSubtree(memberId, depth);
 
