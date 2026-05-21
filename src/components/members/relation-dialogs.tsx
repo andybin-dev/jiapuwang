@@ -2,6 +2,8 @@
 
 import { FormEvent } from "react";
 
+import { useBodyScrollLock } from "@/hooks/use-body-scroll-lock";
+
 export type ChildFormState = {
   fullName: string;
   gender: "MALE" | "FEMALE" | "UNKNOWN";
@@ -34,13 +36,15 @@ type AddSpouseDialogProps = {
 };
 
 export function AddChildDialog({ open, form, saving, onClose, onChange, onSubmit }: AddChildDialogProps) {
+  useBodyScrollLock(open);
+
   if (!open) {
     return null;
   }
 
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/35 p-3 sm:items-center">
-      <div className="w-full max-w-lg rounded-3xl border border-[color:var(--border)] bg-white p-5">
+      <div className="w-full max-w-lg rounded-3xl border border-[color:var(--border)] bg-white p-5 max-h-[calc(100vh-1.5rem)] overflow-y-auto sm:max-h-[85vh]">
         <h4 className="font-[family-name:var(--font-serif)] text-2xl">添加子女</h4>
         <form onSubmit={onSubmit} className="mt-4 space-y-3">
           <label className="block text-sm text-[color:var(--muted)]">
@@ -114,13 +118,15 @@ export function AddChildDialog({ open, form, saving, onClose, onChange, onSubmit
 }
 
 export function AddSpouseDialog({ open, form, saving, onClose, onChange, onSubmit }: AddSpouseDialogProps) {
+  useBodyScrollLock(open);
+
   if (!open) {
     return null;
   }
 
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/35 p-3 sm:items-center">
-      <div className="w-full max-w-lg rounded-3xl border border-[color:var(--border)] bg-white p-5">
+      <div className="w-full max-w-lg rounded-3xl border border-[color:var(--border)] bg-white p-5 max-h-[calc(100vh-1.5rem)] overflow-y-auto sm:max-h-[85vh]">
         <h4 className="font-[family-name:var(--font-serif)] text-2xl">添加配偶</h4>
         <form onSubmit={onSubmit} className="mt-4 space-y-3">
           <label className="block text-sm text-[color:var(--muted)]">

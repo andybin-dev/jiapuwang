@@ -2,6 +2,8 @@
 
 import { FormEvent, useState, useTransition } from "react";
 
+import { useBodyScrollLock } from "@/hooks/use-body-scroll-lock";
+
 type AdminRole = "SUPER_ADMIN" | "ADMIN" | "EDITOR" | "VIEWER";
 
 type AdminItem = {
@@ -56,6 +58,8 @@ export function AdminManagement({ initialAdmins, currentAdminId }: Props) {
 
   // Edit form
   const [editOpen, setEditOpen] = useState(false);
+
+  useBodyScrollLock(createOpen || editOpen);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState({
     displayName: "",
@@ -267,7 +271,7 @@ export function AdminManagement({ initialAdmins, currentAdminId }: Props) {
       {/* Create Modal */}
       {createOpen ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3">
-          <div className="w-full max-w-md rounded-3xl border border-[color:var(--border)] bg-white p-6 shadow-xl">
+          <div className="w-full max-w-md rounded-3xl border border-[color:var(--border)] bg-white p-6 shadow-xl max-h-[90vh] overflow-y-auto">
             <h4 className="font-[family-name:var(--font-serif)] text-xl">新增管理员</h4>
 
             <form onSubmit={handleCreate} className="mt-6 space-y-4">
@@ -357,7 +361,7 @@ export function AdminManagement({ initialAdmins, currentAdminId }: Props) {
       {/* Edit Modal */}
       {editOpen ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3">
-          <div className="w-full max-w-md rounded-3xl border border-[color:var(--border)] bg-white p-6 shadow-xl">
+          <div className="w-full max-w-md rounded-3xl border border-[color:var(--border)] bg-white p-6 shadow-xl max-h-[90vh] overflow-y-auto">
             <h4 className="font-[family-name:var(--font-serif)] text-xl">编辑管理员</h4>
 
             <form onSubmit={handleEdit} className="mt-6 space-y-4">

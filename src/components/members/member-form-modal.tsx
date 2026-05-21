@@ -3,6 +3,8 @@
 import Image from "next/image";
 import { ChangeEvent, FormEvent } from "react";
 
+import { useBodyScrollLock } from "@/hooks/use-body-scroll-lock";
+
 export type MemberFormState = {
   fullName: string;
   gender: "MALE" | "FEMALE" | "UNKNOWN";
@@ -79,13 +81,15 @@ export function MemberFormModal({
   onExistingImageClick,
   onExistingImageAction,
 }: Props) {
+  useBodyScrollLock(open);
+
   if (!open) {
     return null;
   }
 
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/35 p-3 sm:items-center">
-      <div className="w-full max-w-2xl rounded-3xl border border-[color:var(--border)] bg-white p-5 sm:max-h-[88vh] sm:overflow-y-auto">
+      <div className="w-full max-w-2xl rounded-3xl border border-[color:var(--border)] bg-white p-5 max-h-[calc(100vh-1.5rem)] overflow-y-auto sm:max-h-[88vh]">
         <p className="text-xs tracking-[0.2em] text-[color:var(--muted)]">{editing ? "编辑成员" : "新增成员"}</p>
         <h4 className="mt-2 font-[family-name:var(--font-serif)] text-2xl">{editing ? "更新成员资料" : "录入新成员"}</h4>
 

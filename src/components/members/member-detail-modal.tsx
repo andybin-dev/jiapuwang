@@ -3,6 +3,8 @@
 import Image from "next/image";
 import { ReactNode } from "react";
 
+import { useBodyScrollLock } from "@/hooks/use-body-scroll-lock";
+
 export type MemberDetailImage = {
   id: string;
   fileName: string;
@@ -83,13 +85,15 @@ export function MemberDetailModal({
   imageActionLabel = "解绑",
   actions,
 }: Props) {
+  useBodyScrollLock(open);
+
   if (!open || !member) {
     return null;
   }
 
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/35 p-3 sm:items-center">
-      <div className="w-full max-w-2xl rounded-3xl border border-[color:var(--border)] bg-white p-5 sm:max-h-[88vh] sm:overflow-y-auto">
+      <div className="w-full max-w-2xl rounded-3xl border border-[color:var(--border)] bg-white p-5 max-h-[calc(100vh-1.5rem)] overflow-y-auto sm:max-h-[88vh]">
         <div className="flex items-start justify-between gap-3">
           <div>
             <h4 className="text-xl font-[family-name:var(--font-serif)]">{member.fullName}</h4>

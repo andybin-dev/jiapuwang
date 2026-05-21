@@ -125,9 +125,12 @@ function buildG6TreeData(treeData: TreeApiResponse): G6TreeNode {
     if (!node) return {};
     const sIds = spouseOf.get(memberId) ?? [];
     const sNames = sIds.map((sid) => nodesById.get(sid)?.fullName).filter(Boolean) as string[];
+    // Convert name to vertical text by inserting newlines between characters
+    const name = node.fullName;
+    const verticalName = Array.from(name).join("\n");
     return {
       memberId: node.id,
-      fullName: node.fullName,
+      fullName: verticalName,
       gender: node.gender,
       generation: node.paternalGeneration ?? null,
       hasChildren: childrenByParent.has(node.id),
@@ -398,18 +401,36 @@ function GenealogyTreeInner() {
               labelText: "",
             };
           }
+          const isSpouse = (d.data?.isSpouse as boolean) ?? false;
+          const gen = d.data?.generation as number | null;
           return {
-            size: [100, 44],
-            radius: 10,
-            fill: d.data?.isSpouse ? "#fff7ed" : "#fff",
-            stroke: d.data?.isSpouse ? "#f59e0b" : "#8b4513",
+            size: [30, 96],
+            radius: 8,
+            fill: isSpouse ? "#fff7ed" : "#fff",
+            stroke: isSpouse ? "#f59e0b" : "#8b4513",
             lineWidth: 1.2,
             labelText: (d.data?.fullName as string) ?? "",
             labelPlacement: "center",
             labelFontSize: 14,
-            labelFontWeight: d.data?.isSpouse ? 400 : 700,
-            labelFill: d.data?.isSpouse ? "#92400e" : "#1f1f1f",
+            labelFontWeight: isSpouse ? 400 : 700,
+            labelFill: isSpouse ? "#92400e" : "#1f1f1f",
             labelOffsetY: 0,
+            labelLineHeight: 18,
+            badges: gen != null
+              ? [
+                  {
+                    text: `${gen}`,
+                    placement: "right-top",
+                    fontSize: 9,
+                    fill: "#fff",
+                    backgroundFill: "#8b4513",
+                    backgroundRadius: 6,
+                    padding: [1, 4],
+                    offsetX: -2,
+                    offsetY: -2,
+                  },
+                ]
+              : undefined,
           };
         },
       },
@@ -427,12 +448,12 @@ function GenealogyTreeInner() {
         type: "compact-box",
         direction: "TB",
         getWidth: (d: { data?: { nodeType?: string } }) =>
-          d?.data?.nodeType === "couple" ? 1 : 110,
+          d?.data?.nodeType === "couple" ? 1 : 38,
         getHeight: (d: { data?: { nodeType?: string } }) =>
-          d?.data?.nodeType === "couple" ? 1 : 56,
+          d?.data?.nodeType === "couple" ? 1 : 100,
         getVGap: (d: { data?: { nodeType?: string } }) =>
-          d?.data?.nodeType === "couple" ? 0 : 20,
-        getHGap: () => 30,
+          d?.data?.nodeType === "couple" ? 0 : 6,
+        getHGap: () => 10,
       },
       behaviors: [
         "drag-canvas",
@@ -448,7 +469,7 @@ function GenealogyTreeInner() {
           getContent: (_event: unknown, items: Array<{ id?: string; data?: Record<string, unknown> }>) => {
             const item = items?.[0];
             if (!item?.data) return "";
-            const name = item.data.fullName as string ?? "";
+            const name = ((item.data.fullName as string) ?? "").replace(/\n/g, "");
             const gen = item.data.generation as number | null;
             const spouses = item.data.spouseNames as string[] | undefined;
             const alive = item.data.aliveStatus as string ?? "";
@@ -487,7 +508,11 @@ function GenealogyTreeInner() {
 
     return () => {
       if (graphRef.current) {
-        graphRef.current.destroy();
+        try {
+          graphRef.current.destroy();
+        } catch {
+          // Graph DOM nodes may have been removed by React reconciliation
+        }
         graphRef.current = null;
       }
     };
@@ -742,11 +767,11 @@ function GenealogyTreeInner() {
           <p className="text-xs tracking-[0.24em] text-[color:var(--muted)]">家谱树</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
           <label className="text-sm text-[color:var(--muted)]" htmlFor="tree-root-select">
             根节点
           </label>
-          <div ref={rootDropdownRef} className="relative z-50 overflow-visible">
+          <div ref={rootDropdownRef} className="relative z-10 overflow-visible">
             <input
               id="tree-root-select"
               type="text"
@@ -764,10 +789,10 @@ function GenealogyTreeInner() {
                 setRootSearchQuery("");
                 setRootDropdownOpen(true);
               }}
-              className="rounded-xl border border-[color:var(--border)] bg-white px-3 py-2 text-sm w-[100px] outline-none focus:border-[color:var(--accent)] transition-colors"
+              className="rounded-xl border border-[color:var(--border)] bg-white pl-2 py-2 text-sm w-[100px] outline-none focus:border-[color:var(--accent)] transition-colors"
             />
             {rootDropdownOpen && (
-              <div className="absolute left-0 top-full mt-1 z-[9999] max-h-[240px] w-[260px] overflow-y-auto rounded-xl border border-[color:var(--border)] bg-white shadow-lg">
+              <div className="absolute left-0 top-full mt-1 z-30 max-h-[240px] w-[260px] overflow-y-auto rounded-xl border border-[color:var(--border)] bg-white shadow-lg">
                 {filteredRootMembers.length === 0 ? (
                   <div className="px-3 py-2 text-sm text-[color:var(--muted)]">无匹配成员</div>
                 ) : (
@@ -809,7 +834,7 @@ function GenealogyTreeInner() {
             id="tree-depth"
             value={depth}
             onChange={(event) => setDepth(event.target.value)}
-            className="rounded-xl border border-[color:var(--border)] bg-white px-1 py-2 text-sm"
+            className="rounded-xl border border-[color:var(--border)] bg-white py-2 text-sm"
           >
             <option value="all">全部</option>
             {Array.from({ length: 16 }, (_, index) => 5 + index).map((value) => (
