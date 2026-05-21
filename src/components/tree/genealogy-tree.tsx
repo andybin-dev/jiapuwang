@@ -923,7 +923,7 @@ function GenealogyTreeInner() {
             id="tree-depth"
             value={depth}
             onChange={(event) => setDepth(event.target.value)}
-            className="rounded-xl border border-[color:var(--border)] bg-white px-3 py-2 text-sm"
+            className="rounded-xl border border-[color:var(--border)] bg-white px-1 py-2 text-sm"
           >
             <option value="all">全部</option>
             {Array.from({ length: 16 }, (_, index) => 5 + index).map((value) => (
