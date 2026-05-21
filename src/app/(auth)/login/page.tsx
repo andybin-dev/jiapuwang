@@ -11,7 +11,23 @@ export default async function LoginPage() {
   }
 
   return (
-    <main className="grid min-h-screen grid-cols-1 bg-[color:var(--background)] lg:grid-cols-[1.15fr_0.85fr]">
+    <main className="grid min-h-screen grid-cols-1 bg-[color:var(--background)] lg:grid-cols-[0.85fr_1.15fr]">
+      <section className="flex items-center px-8 py-12 lg:px-14 lg:py-16">
+        <div className="w-full max-w-md rounded-[32px] border border-[color:var(--border)] bg-[color:var(--surface)] p-8 shadow-[0_20px_60px_rgba(92,47,18,0.08)]">
+          <div className="mb-8 space-y-2">
+            <p className="text-sm tracking-[0.2em] text-[color:var(--muted)]">管理员登录</p>
+            <h2 className="font-[family-name:var(--font-serif)] text-3xl text-[color:var(--foreground)]">
+              进入族谱管理台
+            </h2>
+            <p className="text-sm leading-7 text-[color:var(--muted)]">
+              默认种子账号会在执行数据库初始化后写入。首次登录后建议尽快修改密码。
+            </p>
+          </div>
+
+          <LoginForm />
+        </div>
+      </section>
+
       <section className="relative overflow-hidden px-8 py-12 lg:px-14 lg:py-16">
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(232,200,157,0.55),transparent_25%),radial-gradient(circle_at_80%_15%,rgba(139,69,19,0.18),transparent_20%)]" />
         <div className="relative flex h-full flex-col justify-between rounded-[32px] border border-[color:var(--border)] bg-[color:var(--surface)]/90 p-10 shadow-[0_20px_80px_rgba(92,47,18,0.08)]">
@@ -41,22 +57,6 @@ export default async function LoginPage() {
               <p className="mt-3 text-2xl font-semibold">仅管理员</p>
             </article>
           </div>
-        </div>
-      </section>
-
-      <section className="flex items-center px-8 py-12 lg:px-14 lg:py-16">
-        <div className="w-full max-w-md rounded-[32px] border border-[color:var(--border)] bg-[color:var(--surface)] p-8 shadow-[0_20px_60px_rgba(92,47,18,0.08)]">
-          <div className="mb-8 space-y-2">
-            <p className="text-sm tracking-[0.2em] text-[color:var(--muted)]">管理员登录</p>
-            <h2 className="font-[family-name:var(--font-serif)] text-3xl text-[color:var(--foreground)]">
-              进入族谱管理台
-            </h2>
-            <p className="text-sm leading-7 text-[color:var(--muted)]">
-              默认种子账号会在执行数据库初始化后写入。首次登录后建议尽快修改密码。
-            </p>
-          </div>
-
-          <LoginForm />
         </div>
       </section>
     </main>
