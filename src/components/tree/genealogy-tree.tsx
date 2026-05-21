@@ -1,7 +1,6 @@
 "use client";
 
-import Tree from "react-d3-tree";
-import type { CustomNodeElementProps, RawNodeDatum } from "react-d3-tree";
+import { Graph, type GraphOptions, type NodeData, type EdgeData, treeToGraphData } from "@antv/g6";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AddChildDialog, AddSpouseDialog, ChildFormState, SpouseFormState } from "@/components/members/relation-dialogs";
 import { MemberDetailModal } from "@/components/members/member-detail-modal";
@@ -9,6 +8,8 @@ import { MemberFormModal, MemberFormState } from "@/components/members/member-fo
 import { useMemberImageWorkflow } from "@/hooks/use-member-image-workflow";
 import { useMemberRelationActions } from "@/hooks/use-member-relation-actions";
 import { useMemberUpsertAction } from "@/hooks/use-member-upsert-action";
+
+// ---- Types (kept from original) ----
 
 type TreeNodeData = {
   label?: string;
@@ -34,17 +35,6 @@ type TreeNodeData = {
     spouseNames: string[];
     childrenCount: number;
   };
-};
-
-type CollapsibleTreeNode = RawNodeDatum & {
-  collapsed?: boolean;
-  children?: CollapsibleTreeNode[];
-};
-
-type MemberNodeKind = "MEMBER" | "SPOUSE";
-
-type CollapsibleTreeNodeWithKind = CollapsibleTreeNode & {
-  attributes?: (NonNullable<CollapsibleTreeNode["attributes"]> & { nodeKind?: MemberNodeKind }) | undefined;
 };
 
 type TreeApiResponse = {
@@ -98,241 +88,109 @@ function aliveStatusLabel(value: TreeNodeData["aliveStatus"]) {
   return "未知";
 }
 
-function buildTreeHierarchy(treeData: TreeApiResponse | null): CollapsibleTreeNodeWithKind | null {
-  if (!treeData) {
-    return null;
-  }
+// ---- Build G6 tree data from tree API response ----
 
-  const nodesById = new Map(treeData.nodes.map((item) => [item.id, item]));
+interface G6TreeNode {
+  id: string;
+  data?: Record<string, unknown>;
+  children?: G6TreeNode[];
+}
+
+function buildG6TreeData(treeData: TreeApiResponse): G6TreeNode {
+  const nodesById = new Map(treeData.nodes.map((n) => [n.id, n]));
+
+  const parentEdges = treeData.edges.filter(
+    (e) => e.relationType === "FATHER_OF" || e.relationType === "MOTHER_OF",
+  );
+  const spouseEdges = treeData.edges.filter((e) => e.relationType === "SPOUSE_OF");
+
   const childrenByParent = new Map<string, string[]>();
-  const spousesByMember = new Map<string, string[]>();
-
-  const parentEdges = treeData.edges.filter((edge) => edge.relationType === "FATHER_OF" || edge.relationType === "MOTHER_OF");
-  const spouseEdges = treeData.edges.filter((edge) => edge.relationType === "SPOUSE_OF");
-
   for (const edge of parentEdges) {
-    if (!childrenByParent.has(edge.source)) {
-      childrenByParent.set(edge.source, []);
-    }
-
-    childrenByParent.get(edge.source)?.push(edge.target);
+    if (!childrenByParent.has(edge.source)) childrenByParent.set(edge.source, []);
+    childrenByParent.get(edge.source)!.push(edge.target);
   }
 
+  const spouseOf = new Map<string, string[]>();
   for (const edge of spouseEdges) {
-    if (!spousesByMember.has(edge.source)) {
-      spousesByMember.set(edge.source, []);
-    }
-    spousesByMember.get(edge.source)?.push(edge.target);
-
-    if (!spousesByMember.has(edge.target)) {
-      spousesByMember.set(edge.target, []);
-    }
-    spousesByMember.get(edge.target)?.push(edge.source);
+    if (!spouseOf.has(edge.source)) spouseOf.set(edge.source, []);
+    spouseOf.get(edge.source)!.push(edge.target);
+    if (!spouseOf.has(edge.target)) spouseOf.set(edge.target, []);
+    spouseOf.get(edge.target)!.push(edge.source);
   }
 
   const visited = new Set<string>();
 
-  function buildNode(id: string, kind: MemberNodeKind = "MEMBER", depth = 0): CollapsibleTreeNodeWithKind {
-    if (visited.has(id)) {
-      return { name: "循环引用", collapsed: false };
-    }
+  function buildNodeData(memberId: string) {
+    const node = nodesById.get(memberId);
+    if (!node) return {};
+    const sIds = spouseOf.get(memberId) ?? [];
+    const sNames = sIds.map((sid) => nodesById.get(sid)?.fullName).filter(Boolean) as string[];
+    return {
+      memberId: node.id,
+      fullName: node.fullName,
+      gender: node.gender,
+      generation: node.paternalGeneration ?? null,
+      hasChildren: childrenByParent.has(node.id),
+      spouseNames: sNames,
+      childrenCount: node.summary.childrenCount,
+      aliveStatus: aliveStatusLabel(node.aliveStatus),
+      birth: node.birthYearMonth ?? "出生未知",
+      death: node.deathYearMonth ?? (node.aliveStatus === "ALIVE" ? "在世" : "逝世未知"),
+    };
+  }
 
-    const node = nodesById.get(id);
-
-    if (!node) {
-      return { name: "未知成员", collapsed: false };
-    }
-
+  function buildNode(id: string): G6TreeNode {
+    if (visited.has(id)) return { id: `${id}-dup` };
     visited.add(id);
 
-    const generation = `${depth + 1}代`;
-    const birth = node.birthYearMonth ?? "出生未知";
-    const death = node.deathYearMonth ?? (node.aliveStatus === "ALIVE" ? "在世" : "逝世未知");
-    const spouses = node.summary.spouseNames.length > 0 ? node.summary.spouseNames.join("、") : "无";
+    const node = nodesById.get(id);
+    if (!node) return { id };
 
-    const children = (childrenByParent.get(id) ?? []).map((childId) => buildNode(childId, "MEMBER", depth + 1));
+    // Build biological children recursively
+    const childIds = childrenByParent.get(id) ?? [];
+    const bioChildren = childIds.map((cid) => buildNode(cid));
+
+    // Find unvisited spouses
+    const sIds = spouseOf.get(id) ?? [];
+    const unvisitedSpouses = sIds.filter((sid) => !visited.has(sid) && nodesById.has(sid));
+
+    if (unvisitedSpouses.length === 0) {
+      // No spouses → return node directly with children
+      return {
+        id: node.id,
+        data: buildNodeData(node.id),
+        children: bioChildren.length > 0 ? bioChildren : undefined,
+      };
+    }
+
+    // Has spouses → create a virtual couple container
+    const coupleId = `couple-${node.id}`;
+
+    // Main member node (with its biological children)
+    const mainNode: G6TreeNode = {
+      id: node.id,
+      data: buildNodeData(node.id),
+      children: bioChildren.length > 0 ? bioChildren : undefined,
+    };
+
+    // Spouse nodes (flat, no children under them)
+    const spouseNodes: G6TreeNode[] = unvisitedSpouses.map((sid) => {
+      visited.add(sid);
+      const sNode = nodesById.get(sid)!;
+      return {
+        id: sNode.id,
+        data: { ...buildNodeData(sNode.id), isSpouse: true },
+      };
+    });
 
     return {
-      name: node.fullName,
-      attributes: {
-        memberId: node.id,
-        nodeKind: kind,
-        generation,
-        generationNumber: depth + 1,
-        aliveStatus: aliveStatusLabel(node.aliveStatus),
-        birth,
-        death,
-        spouses,
-        childrenCount: node.summary.childrenCount,
-      },
-      collapsed: false,
-      children: children.length > 0 ? children : undefined,
+      id: coupleId,
+      data: { nodeType: "couple", fullName: node.fullName },
+      children: [mainNode, ...spouseNodes],
     };
   }
 
   return buildNode(treeData.rootId);
-}
-
-function renderTreeNode(
-  props: CustomNodeElementProps & {
-    onToggleNode?: (memberId: string) => void;
-    onSelectNode?: (memberId: string) => void;
-  },
-) {
-  const { nodeDatum, onToggleNode, onSelectNode } = props;
-  const enhancedNodeDatum = nodeDatum as CollapsibleTreeNode;
-  const memberId = nodeDatum.attributes?.memberId as string | undefined;
-  const nodeKind = nodeDatum.attributes?.nodeKind as MemberNodeKind | undefined;
-  const spouses = nodeDatum.attributes?.spouses as string | undefined;
-  const hasChildren = Number(nodeDatum.attributes?.childrenCount ?? 0) > 0;
-  const isCollapsed = Boolean(enhancedNodeDatum.collapsed);
-
-  const spouseNames = spouses && spouses !== "无" ? spouses.split("、") : [];
-
-  return (
-    <g>
-      {/* Main member node */}
-      <g
-        onClick={() => {
-          if (memberId && onSelectNode) {
-            onSelectNode(memberId);
-          }
-        }}
-        style={{ cursor: memberId ? 'pointer' : 'default' }}
-      >
-        <rect
-          x={-32}
-          y={-58}
-          width={64}
-          height={116}
-          rx={12}
-          ry={12}
-          fill={nodeKind === "SPOUSE" ? "#fff7ed" : "#fff"}
-          stroke={nodeKind === "SPOUSE" ? "#f59e0b" : "#8b4513"}
-          strokeWidth={1.2}
-        />
-        <foreignObject x={10} y={-52} width={20} height={16}>
-          <div
-            style={{
-              width: "100%",
-              height: "100%",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "flex-end",
-              fontSize: 8,
-              fontWeight: 400,
-              color: "#374151",
-              lineHeight: 1,
-              userSelect: "none",
-              fontFamily: "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
-            }}
-          >
-            {String(nodeDatum.attributes?.generationNumber ?? "")}代
-          </div>
-        </foreignObject>
-        <foreignObject x={-30} y={-56} width={60} height={110}>
-          <div
-            style={{
-              width: "100%",
-              height: "100%",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              textAlign: "center",
-              padding: "0 2px",
-              boxSizing: "border-box",
-              fontFamily: "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
-              fontSize: 14,
-              fontWeight: 700,
-              color: "#1f1f1f",
-              lineHeight: 1.1,
-              writingMode: "vertical-rl",
-              textOrientation: "upright",
-              whiteSpace: "nowrap",
-            }}
-          >
-            {nodeDatum.name}
-          </div>
-        </foreignObject>
-        {hasChildren ? (
-          <g
-            transform="translate(-11,42)"
-            onClick={(event) => {
-              event.stopPropagation();
-              if (memberId && onToggleNode) {
-                onToggleNode(memberId);
-              }
-            }}
-            style={{ cursor: "pointer" }}
-          >
-            <rect x={0} y={0} width={24} height={24} rx={8} ry={8} fill="#f8fafc" stroke="#cbd5e1" strokeWidth={1} />
-            <text
-              x={12}
-              y={15}
-              textAnchor="middle"
-              fontSize={12}
-              fontWeight={700}
-              fill="#1f2937"
-              style={{ userSelect: "none" }}
-            >
-              {isCollapsed ? "+" : "-"}
-            </text>
-          </g>
-        ) : null}
-      </g>
-
-      {/* Spouse nodes */}
-      {spouseNames.map((spouseName, index) => (
-        <g key={spouseName} transform={`translate(${80 + index * 70}, 0)`}>
-          <line x1={-48} y1={0} x2={-32} y2={0} stroke="#8b4513" strokeWidth={1} strokeLinecap="round" />
-          <rect x={-32} y={-58} width={64} height={116} rx={12} ry={12} fill="#fff" stroke="#8b4513" strokeWidth={1.2} />
-          <foreignObject x={10} y={-52} width={20} height={16}>
-            <div
-              style={{
-                width: "100%",
-                height: "100%",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "flex-end",
-                fontSize: 8,
-                fontWeight: 400,
-                color: "#374151",
-                lineHeight: 1,
-                userSelect: "none",
-                fontFamily: "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
-              }}
-            >
-              {String(nodeDatum.attributes?.generationNumber ?? "")}代
-            </div>
-          </foreignObject>
-          <foreignObject x={-30} y={-56} width={60} height={110}>
-            <div
-              style={{
-                width: "100%",
-                height: "100%",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                textAlign: "center",
-                padding: "0 2px",
-                boxSizing: "border-box",
-                fontFamily: "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
-                fontSize: 14,
-                fontWeight: 700,
-                color: "#1f1f1f",
-                lineHeight: 1.1,
-                writingMode: "vertical-rl",
-                textOrientation: "upright",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {spouseName}
-            </div>
-          </foreignObject>
-        </g>
-      ))}
-    </g>
-  );
 }
 
 type MemberOption = {
@@ -343,6 +201,9 @@ type MemberOption = {
 
 function GenealogyTreeInner() {
   const treeSectionRef = useRef<HTMLElement | null>(null);
+  const treeContainerRef = useRef<HTMLDivElement | null>(null);
+  const graphRef = useRef<Graph | null>(null);
+
   const [autoRootId, setAutoRootId] = useState<string | null>(null);
   const [selectedRootId, setSelectedRootId] = useState<string | null>(null);
   const [allMembers, setAllMembers] = useState<MemberOption[]>([]);
@@ -350,14 +211,11 @@ function GenealogyTreeInner() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [treeData, setTreeData] = useState<TreeApiResponse | null>(null);
-  const [collapsedNodeIds, setCollapsedNodeIds] = useState<Set<string>>(new Set());
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [showNodeDetail, setShowNodeDetail] = useState(false);
   const [panelMessage, setPanelMessage] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
-  const [treeSize, setTreeSize] = useState({ width: 0, height: 0 });
-  const treeCanvasRef = useRef<HTMLDivElement | null>(null);
 
   const [editOpen, setEditOpen] = useState(false);
   const [editForm, setEditForm] = useState<MemberFormState | null>(null);
@@ -414,49 +272,16 @@ function GenealogyTreeInner() {
     return () => document.removeEventListener("mousedown", handleClick);
   }, [rootDropdownOpen]);
 
+  // Fullscreen state sync
   useEffect(() => {
     function syncFullscreenState() {
       setIsFullscreen(document.fullscreenElement === treeSectionRef.current);
     }
-
     document.addEventListener("fullscreenchange", syncFullscreenState);
-
-    return () => {
-      document.removeEventListener("fullscreenchange", syncFullscreenState);
-    };
+    return () => document.removeEventListener("fullscreenchange", syncFullscreenState);
   }, []);
 
-  useEffect(() => {
-    if (!treeCanvasRef.current) {
-      return;
-    }
-
-    function updateSize() {
-      const current = treeCanvasRef.current;
-      if (!current) {
-        return;
-      }
-
-      const rect = current.getBoundingClientRect();
-      setTreeSize({ width: rect.width, height: rect.height });
-    }
-
-    updateSize();
-
-    const observer = new ResizeObserver(() => {
-      updateSize();
-    });
-
-    const current = treeCanvasRef.current;
-    if (current) {
-      observer.observe(current);
-    }
-
-    return () => {
-      observer.disconnect();
-    };
-  }, []);
-
+  // Initialize: load root and members
   useEffect(() => {
     let active = true;
 
@@ -474,9 +299,7 @@ function GenealogyTreeInner() {
         items: Array<{ id: string; fullName: string; paternalGeneration: number | null }>;
       } | null;
 
-      if (!active) {
-        return;
-      }
+      if (!active) return;
 
       if (!rootResponse.ok) {
         setError("根节点加载失败，请检查登录状态。");
@@ -499,16 +322,12 @@ function GenealogyTreeInner() {
     }
 
     initRoot();
-
-    return () => {
-      active = false;
-    };
+    return () => { active = false; };
   }, []);
 
+  // Load subtree data
   useEffect(() => {
-    if (!selectedRootId) {
-      return;
-    }
+    if (!selectedRootId) return;
 
     let active = true;
 
@@ -519,9 +338,7 @@ function GenealogyTreeInner() {
       const response = await fetch(`/api/tree/subtree/${selectedRootId}?depth=${depth}`, { method: "GET" });
       const payload = (await response.json().catch(() => null)) as TreeApiResponse | null;
 
-      if (!active) {
-        return;
-      }
+      if (!active) return;
 
       if (!response.ok || !payload) {
         setError("家谱树数据加载失败。");
@@ -531,22 +348,167 @@ function GenealogyTreeInner() {
 
       setTreeData(payload);
       setSelectedNodeId((prev) => {
-        if (!prev) {
-          return payload.rootId;
-        }
-
+        if (!prev) return payload.rootId;
         return payload.nodes.some((node) => node.id === prev) ? prev : payload.rootId;
       });
-
       setLoading(false);
     }
 
     loadSubtree();
+    return () => { active = false; };
+  }, [depth, reloadToken, selectedRootId]);
+
+  // ---- G6 Graph lifecycle ----
+  useEffect(() => {
+    if (!treeContainerRef.current || !treeData) return;
+
+    // Destroy previous graph instance
+    if (graphRef.current) {
+      graphRef.current.destroy();
+      graphRef.current = null;
+    }
+
+    const treeRoot = buildG6TreeData(treeData);
+    const graphData = treeToGraphData(treeRoot);
+
+    // Annotate edges that go to spouse nodes
+    if (graphData.edges && graphData.nodes) {
+      for (const edge of graphData.edges) {
+        const targetNode = graphData.nodes.find((n) => n.id === edge.target);
+        if (targetNode?.data?.isSpouse) {
+          edge.data = { ...edge.data, relationType: "SPOUSE_OF" };
+        }
+      }
+    }
+
+    const graph = new Graph({
+      container: treeContainerRef.current,
+      width: treeContainerRef.current.clientWidth,
+      height: treeContainerRef.current.clientHeight,
+      data: graphData,
+      node: {
+        type: "rect",
+        style: (d: NodeData) => {
+          if (d.data?.nodeType === "couple") {
+            return {
+              size: [1, 1],
+              fill: "transparent",
+              stroke: "transparent",
+              lineWidth: 0,
+              labelText: "",
+            };
+          }
+          return {
+            size: [100, 44],
+            radius: 10,
+            fill: d.data?.isSpouse ? "#fff7ed" : "#fff",
+            stroke: d.data?.isSpouse ? "#f59e0b" : "#8b4513",
+            lineWidth: 1.2,
+            labelText: (d.data?.fullName as string) ?? "",
+            labelPlacement: "center",
+            labelFontSize: 14,
+            labelFontWeight: d.data?.isSpouse ? 400 : 700,
+            labelFill: d.data?.isSpouse ? "#92400e" : "#1f1f1f",
+            labelOffsetY: 0,
+          };
+        },
+      },
+      edge: {
+        type: "polyline",
+        style: {
+          stroke: (d: EdgeData) =>
+            d.data?.relationType === "SPOUSE_OF" ? "#f59e0b" : "#8b4513",
+          lineWidth: 1.2,
+          lineDash: (d: EdgeData) =>
+            d.data?.relationType === "SPOUSE_OF" ? [5, 5] : undefined,
+        },
+      },
+      layout: {
+        type: "compact-box",
+        direction: "TB",
+        getWidth: (d: { data?: { nodeType?: string } }) =>
+          d?.data?.nodeType === "couple" ? 1 : 110,
+        getHeight: (d: { data?: { nodeType?: string } }) =>
+          d?.data?.nodeType === "couple" ? 1 : 56,
+        getVGap: (d: { data?: { nodeType?: string } }) =>
+          d?.data?.nodeType === "couple" ? 0 : 20,
+        getHGap: () => 30,
+      },
+      behaviors: [
+        "drag-canvas",
+        "zoom-canvas",
+        {
+          type: "collapse-expand",
+          trigger: "dblclick",
+        },
+      ],
+      plugins: [
+        {
+          type: "tooltip",
+          getContent: (_event: unknown, items: Array<{ id?: string; data?: Record<string, unknown> }>) => {
+            const item = items?.[0];
+            if (!item?.data) return "";
+            const name = item.data.fullName as string ?? "";
+            const gen = item.data.generation as number | null;
+            const spouses = item.data.spouseNames as string[] | undefined;
+            const alive = item.data.aliveStatus as string ?? "";
+            const birth = item.data.birth as string ?? "";
+            const death = item.data.death as string ?? "";
+            const lines: string[] = [];
+            if (gen != null) lines.push(`${gen}代`);
+            if (alive) lines.push(alive);
+            if (birth) lines.push(`生:${birth}`);
+            if (death) lines.push(`卒:${death}`);
+            if (spouses?.length) lines.push(`配偶:${spouses.join("、")}`);
+            return lines.length > 0
+              ? `<div style="padding:8px 12px;font-size:12px;line-height:1.6"><strong>${name}</strong><br/>${lines.join("<br/>")}</div>`
+              : name;
+          },
+        },
+      ],
+      autoFit: "view",
+    } as GraphOptions);
+
+    // Node click → select
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    graph.on("node:click", (event: any) => {
+      const nodeId = event?.target?.id as string | undefined;
+      if (nodeId) {
+        setSelectedNodeId(nodeId);
+        setShowNodeDetail(true);
+      }
+    });
+
+    graph.render().catch(() => {
+      setError("家谱树渲染失败。");
+    });
+
+    graphRef.current = graph;
 
     return () => {
-      active = false;
+      if (graphRef.current) {
+        graphRef.current.destroy();
+        graphRef.current = null;
+      }
     };
-  }, [depth, reloadToken, selectedRootId]);
+  }, [treeData]);
+
+  // Resize handler
+  useEffect(() => {
+    if (!graphRef.current || !treeContainerRef.current) return;
+
+    const observer = new ResizeObserver(() => {
+      if (graphRef.current && treeContainerRef.current) {
+        graphRef.current.resize(
+          treeContainerRef.current.clientWidth,
+          treeContainerRef.current.clientHeight,
+        );
+      }
+    });
+
+    observer.observe(treeContainerRef.current);
+    return () => observer.disconnect();
+  }, [loading]);
 
   async function refreshSubtree() {
     setReloadToken((prev) => prev + 1);
@@ -556,232 +518,55 @@ function GenealogyTreeInner() {
 
     if (response.ok && payload?.root) {
       setAutoRootId(payload.root.id);
-      // Only update selected root if user hasn't manually picked a different one
-      setSelectedRootId((prev) => (prev && prev !== payload.root.id ? prev : payload.root.id));
+      setSelectedRootId((prev) => (prev && prev !== payload.root!.id ? prev : payload.root!.id));
     }
   }
 
   async function toggleFullscreen() {
     const container = treeSectionRef.current;
-
-    if (!container) {
-      return;
-    }
+    if (!container) return;
 
     if (document.fullscreenElement === container) {
       await document.exitFullscreen();
       return;
     }
-
     await container.requestFullscreen();
   }
 
   const exportTreeAsImage = useCallback(async () => {
-    const element = treeCanvasRef.current;
-    if (!element) {
-      return;
-    }
-
-    const svgElement = element.querySelector("svg") as SVGSVGElement | null;
-    if (!svgElement) {
+    if (!graphRef.current) {
       setPanelMessage("无可导出的家谱树内容。");
       return;
     }
 
     setPanelMessage("正在导出图片...");
 
-    // 1. Deep-clone the SVG so we can rewrite foreignObjects without affecting the display
-    const clonedSvg = svgElement.cloneNode(true) as SVGSVGElement;
-
-    // 2. Replace every <foreignObject> with native SVG elements
-    //    foreignObject can't render when loaded as an <img> source — this is why html-to-image fails
-    const foreignObjects = clonedSvg.querySelectorAll("foreignObject");
-    for (const fo of foreignObjects) {
-      const div = fo.querySelector("div");
-      if (!div) {
-        fo.remove();
-        continue;
-      }
-      const text = div.textContent ?? "";
-      const x = parseFloat(fo.getAttribute("x") ?? "0");
-      const y = parseFloat(fo.getAttribute("y") ?? "0");
-      const w = parseFloat(fo.getAttribute("width") ?? "0");
-      const h = parseFloat(fo.getAttribute("height") ?? "0");
-      const style = div.getAttribute("style") ?? "";
-      const isVertical = style.includes("vertical-rl");
-      const fontSize = parseFloat(style.match(/font-size:\s*(\d+)/)?.[1] ?? "12");
-      const color = style.match(/color:\s*(#[0-9a-fA-F]+)/)?.[1] ?? "#1f1f1f";
-      const fontWeight = style.includes("font-weight:\s*700") ? "700" : "400";
-
-      const textEl = document.createElementNS("http://www.w3.org/2000/svg", "text");
-      textEl.setAttribute("font-family", "sans-serif");
-      textEl.setAttribute("font-size", String(fontSize));
-      textEl.setAttribute("fill", color);
-      textEl.setAttribute("font-weight", fontWeight);
-
-      if (isVertical && text.length > 0) {
-        // Stack characters vertically using <tspan>
-        const chars = [...text];
-        const startX = x + w / 2;
-        const startY = y + fontSize + 4;
-        chars.forEach((ch, i) => {
-          const tspan = document.createElementNS("http://www.w3.org/2000/svg", "tspan");
-          tspan.setAttribute("x", String(startX));
-          tspan.setAttribute("dy", i === 0 ? String(startY) : String(fontSize + 2));
-          tspan.setAttribute("text-anchor", "middle");
-          tspan.textContent = ch;
-          textEl.appendChild(tspan);
-        });
-      } else {
-        textEl.setAttribute("x", String(x + w / 2));
-        textEl.setAttribute("y", String(y + h / 2 + fontSize / 3));
-        textEl.setAttribute("text-anchor", "middle");
-        textEl.setAttribute("dominant-baseline", "middle");
-        textEl.textContent = text;
-      }
-
-      fo.parentNode?.replaceChild(textEl, fo);
-    }
-
-    // 3. Insert offscreen to compute full content bounds
-    clonedSvg.style.position = "fixed";
-    clonedSvg.style.left = "-99999px";
-    clonedSvg.style.top = "0";
-    clonedSvg.style.overflow = "visible";
-    clonedSvg.removeAttribute("width");
-    clonedSvg.removeAttribute("height");
-    document.body.appendChild(clonedSvg);
-
     try {
-      const mainGroup = clonedSvg.querySelector("g");
-      let bboxW = 2400;
-      let bboxH = 2400;
-      let bboxX = -1200;
-      let bboxY = -200;
-
-      if (mainGroup) {
-        try {
-          const bbox = mainGroup.getBBox();
-          bboxW = Math.max(bbox.width, 400);
-          bboxH = Math.max(bbox.height, 400);
-          bboxX = bbox.x;
-          bboxY = bbox.y;
-        } catch {
-          // fallback defaults
-        }
-      }
-
-      const pad = 80;
-      const vw = bboxW + pad * 2;
-      const vh = bboxH + pad * 2;
-      const vx = bboxX - pad;
-      const vy = bboxY - pad;
-
-      clonedSvg.setAttribute("viewBox", `${vx} ${vy} ${vw} ${vh}`);
-      clonedSvg.setAttribute("width", String(vw));
-      clonedSvg.setAttribute("height", String(vh));
-      clonedSvg.style.width = `${vw}px`;
-      clonedSvg.style.height = `${vh}px`;
-
-      // 4. Serialize → Blob → Image → Canvas (3× resolution)
-      const serializer = new XMLSerializer();
-      const svgString = serializer.serializeToString(clonedSvg);
-      const svgBlob = new Blob([svgString], { type: "image/svg+xml;charset=utf-8" });
-      const url = URL.createObjectURL(svgBlob);
-
-      const img = new Image();
-      await new Promise<void>((resolve, reject) => {
-        img.onload = () => resolve();
-        img.onerror = () => reject(new Error("SVG image load failed"));
-        img.src = url;
+      const dataUrl = await graphRef.current.toDataURL({
+        mode: "overall",
+        type: "image/png",
       });
 
-      const scale = 3;
-      const canvas = document.createElement("canvas");
-      canvas.width = vw * scale;
-      canvas.height = vh * scale;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) {
-        throw new Error("Canvas context unavailable");
-      }
-      ctx.scale(scale, scale);
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, vw, vh);
-      ctx.drawImage(img, 0, 0, vw, vh);
-      URL.revokeObjectURL(url);
+      const link = document.createElement("a");
+      const now = new Date();
+      const dateStr = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
+      link.download = `家谱树-${dateStr}.png`;
+      link.href = dataUrl;
+      link.click();
 
-      // 5. Download
-      canvas.toBlob((blob) => {
-        if (!blob) {
-          setPanelMessage("导出图片失败，请重试。");
-          return;
-        }
-        const blobUrl = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        const now = new Date();
-        const dateStr = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
-        link.download = `家谱树-${dateStr}.png`;
-        link.href = blobUrl;
-        link.click();
-        URL.revokeObjectURL(blobUrl);
-        setPanelMessage("家谱树图片已导出。");
-      }, "image/png");
+      setPanelMessage("家谱树图片已导出。");
     } catch {
       setPanelMessage("导出图片失败，请重试。");
-    } finally {
-      if (clonedSvg.parentNode) {
-        clonedSvg.parentNode.removeChild(clonedSvg);
-      }
     }
   }, []);
 
-  const treeHierarchy = useMemo(() => buildTreeHierarchy(treeData), [treeData]);
-
-  const visibleTreeHierarchy = useMemo<CollapsibleTreeNode | undefined>(() => {
-    if (!treeHierarchy) {
-      return undefined;
-    }
-
-    function applyCollapse(node: CollapsibleTreeNode): CollapsibleTreeNode {
-      const memberId = node.attributes?.memberId as string | undefined;
-      const collapsed = Boolean(memberId && collapsedNodeIds.has(memberId));
-
-      return {
-        ...node,
-        collapsed,
-        children: collapsed ? undefined : node.children?.map(applyCollapse),
-      };
-    }
-
-    return applyCollapse(treeHierarchy);
-  }, [treeHierarchy, collapsedNodeIds]);
-
   const selectedNode = useMemo(() => {
-    if (!treeData || !selectedNodeId) {
-      return null;
-    }
-
+    if (!treeData || !selectedNodeId) return null;
     return treeData.nodes.find((item) => item.id === selectedNodeId) ?? null;
   }, [treeData, selectedNodeId]);
 
-  const treeTranslate = useMemo(() => {
-    const containerWidth = treeSize.width > 0 ? treeSize.width : typeof window !== "undefined" ? window.innerWidth : 0;
-    return {
-      x: containerWidth > 0 ? Math.round(containerWidth / 2) : 0,
-      y: treeSize.height > 0 ? 60 : 0,
-    };
-  }, [treeSize.width, treeSize.height]);
-
-  const treeKey = useMemo(
-    () => `tree-${treeData?.rootId ?? "empty"}-${treeSize.width}-${treeSize.height}`,
-    [treeData?.rootId, treeSize.width, treeSize.height],
-  );
-
   function openEditDialog() {
-    if (!selectedNode) {
-      return;
-    }
-
+    if (!selectedNode) return;
     setEditForm({
       fullName: selectedNode.fullName,
       gender: selectedNode.gender,
@@ -799,12 +584,8 @@ function GenealogyTreeInner() {
   }
 
   function openAddChildDialog() {
-    if (!selectedNode) {
-      return;
-    }
-
+    if (!selectedNode) return;
     const defaultRelation = selectedNode.gender === "FEMALE" ? "MOTHER_OF" : "FATHER_OF";
-
     setChildForm({
       fullName: "",
       gender: "UNKNOWN",
@@ -815,13 +596,9 @@ function GenealogyTreeInner() {
   }
 
   function openAddSpouseDialog() {
-    if (!selectedNode) {
-      return;
-    }
-
+    if (!selectedNode) return;
     const oppositeGender =
       selectedNode.gender === "MALE" ? "FEMALE" : selectedNode.gender === "FEMALE" ? "MALE" : "UNKNOWN";
-
     setSpouseForm({
       fullName: "",
       gender: oppositeGender,
@@ -832,10 +609,7 @@ function GenealogyTreeInner() {
 
   async function handleSubmitEdit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-
-    if (!selectedNode || !editForm) {
-      return;
-    }
+    if (!selectedNode || !editForm) return;
 
     setSavingEdit(true);
     setPanelMessage(null);
@@ -855,12 +629,12 @@ function GenealogyTreeInner() {
     let nextMessage = `成员 ${result.item.fullName} 已更新`;
 
     if (selectedImageFiles.length > 0) {
-      const result = await uploadAndBindMemberImages(selectedNode.id);
-      if (result.uploadedCount > 0) {
-        nextMessage += `，已上传 ${result.uploadedCount} 张图片`;
+      const uploadResult = await uploadAndBindMemberImages(selectedNode.id);
+      if (uploadResult.uploadedCount > 0) {
+        nextMessage += `，已上传 ${uploadResult.uploadedCount} 张图片`;
       }
-      if (result.failedNames.length > 0) {
-        nextMessage += `，${result.failedNames.length} 张上传失败：${result.failedNames.join("、")}`;
+      if (uploadResult.failedNames.length > 0) {
+        nextMessage += `，${uploadResult.failedNames.length} 张上传失败：${uploadResult.failedNames.join("、")}`;
       }
     }
 
@@ -872,32 +646,23 @@ function GenealogyTreeInner() {
   }
 
   async function handleUnbindImageFromSelectedNode(image: { id: string; fileName: string }) {
-    if (!selectedNode) {
-      return;
-    }
+    if (!selectedNode) return;
 
     const confirmed = window.confirm(`确认解绑图片 ${image.fileName} 吗？\n原图片文件会保留。`);
-    if (!confirmed) {
-      return;
-    }
+    if (!confirmed) return;
 
     const result = await unbindMemberImage(selectedNode.id, image.id);
-
     if (!result.ok) {
       setPanelMessage(result.message ?? "解绑图片失败");
       return;
     }
-
     setPanelMessage(`已解绑图片：${image.fileName}`);
     await refreshSubtree();
   }
 
   async function handleSubmitAddChild(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-
-    if (!selectedNode) {
-      return;
-    }
+    if (!selectedNode) return;
 
     setSavingChild(true);
     setPanelMessage(null);
@@ -934,10 +699,7 @@ function GenealogyTreeInner() {
 
   async function handleSubmitAddSpouse(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-
-    if (!selectedNode) {
-      return;
-    }
+    if (!selectedNode) return;
 
     setSavingSpouse(true);
     setPanelMessage(null);
@@ -974,6 +736,7 @@ function GenealogyTreeInner() {
       ref={treeSectionRef}
       className="rounded-[24px] border border-[color:var(--border)] bg-[color:var(--surface)] p-4 shadow-[0_18px_70px_rgba(92,47,18,0.05)] sm:rounded-[28px] sm:p-5 lg:rounded-[32px] lg:p-6"
     >
+      {/* ---- Toolbar ---- */}
       <div className="flex flex-col gap-3 border-b border-[color:var(--border)] pb-6 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="text-xs tracking-[0.24em] text-[color:var(--muted)]">家谱树</p>
@@ -1058,6 +821,7 @@ function GenealogyTreeInner() {
         </div>
       </div>
 
+      {/* ---- Messages ---- */}
       {error ? (
         <p className="mt-6 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>
       ) : null}
@@ -1068,6 +832,7 @@ function GenealogyTreeInner() {
         </p>
       ) : null}
 
+      {/* ---- Tree Canvas ---- */}
       <div className="mt-6 grid gap-4 lg:gap-6">
         <div
           className="relative h-[430px] overflow-hidden rounded-[24px] border border-[color:var(--border)] bg-white sm:h-[560px] lg:h-[680px] data-[fullscreen=true]:h-screen data-[fullscreen=true]:rounded-none data-[fullscreen=true]:border-0"
@@ -1079,7 +844,7 @@ function GenealogyTreeInner() {
               onClick={() => {
                 void exportTreeAsImage();
               }}
-              disabled={loading || !treeHierarchy}
+              disabled={loading || !treeData}
               className="rounded-xl border border-[color:var(--border)] bg-white/95 px-3 py-2 text-xs font-medium text-[color:var(--foreground)] shadow-sm transition hover:border-[color:var(--accent)] disabled:opacity-50 disabled:cursor-not-allowed"
             >
               导出图片
@@ -1097,49 +862,12 @@ function GenealogyTreeInner() {
           {loading ? (
             <div className="flex h-full items-center justify-center text-sm text-[color:var(--muted)]">家谱树加载中...</div>
           ) : (
-            <div ref={treeCanvasRef} className="h-full w-full">
-              {treeHierarchy ? (
-                <Tree
-                  key={treeKey}
-                  data={visibleTreeHierarchy}
-                  orientation="vertical"
-                  translate={treeTranslate}
-                  dimensions={treeSize}
-                  collapsible={false}
-                  zoomable
-                  draggable
-                  nodeSize={{ x: 150, y: 134 }}
-                  separation={{ siblings: 1.2, nonSiblings: 2 }}
-                  pathFunc="step"
-                  renderCustomNodeElement={(props) =>
-                    renderTreeNode({
-                      ...props,
-                      onToggleNode: (memberId: string) => {
-                        setCollapsedNodeIds((prev) => {
-                          const next = new Set(prev);
-                          if (next.has(memberId)) {
-                            next.delete(memberId);
-                          } else {
-                            next.add(memberId);
-                          }
-                          return next;
-                        });
-                      },
-                      onSelectNode: (memberId: string) => {
-                        setSelectedNodeId(String(memberId));
-                        setShowNodeDetail(true);
-                      },
-                    })
-                  }
-                />
-              ) : (
-                <div className="flex h-full items-center justify-center text-sm text-[color:var(--muted)]">无可显示的家谱节点。</div>
-              )}
-            </div>
+            <div ref={treeContainerRef} className="h-full w-full" />
           )}
         </div>
       </div>
 
+      {/* ---- Modals ---- */}
       <MemberDetailModal
         open={showNodeDetail && Boolean(selectedNode)}
         member={selectedNode}
