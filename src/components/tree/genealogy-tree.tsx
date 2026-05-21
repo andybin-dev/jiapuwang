@@ -3,7 +3,6 @@
 import Tree from "react-d3-tree";
 import type { CustomNodeElementProps, RawNodeDatum } from "react-d3-tree";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { toPng } from "html-to-image";
 import { AddChildDialog, AddSpouseDialog, ChildFormState, SpouseFormState } from "@/components/members/relation-dialogs";
 import { MemberDetailModal } from "@/components/members/member-detail-modal";
 import { MemberFormModal, MemberFormState } from "@/components/members/member-form-modal";
@@ -583,8 +582,7 @@ function GenealogyTreeInner() {
       return;
     }
 
-    // Find the SVG rendered by react-d3-tree
-    const svgElement = element.querySelector("svg");
+    const svgElement = element.querySelector("svg") as SVGSVGElement | null;
     if (!svgElement) {
       setPanelMessage("无可导出的家谱树内容。");
       return;
@@ -592,23 +590,148 @@ function GenealogyTreeInner() {
 
     setPanelMessage("正在导出图片...");
 
+    // 1. Deep-clone the SVG so we can rewrite foreignObjects without affecting the display
+    const clonedSvg = svgElement.cloneNode(true) as SVGSVGElement;
+
+    // 2. Replace every <foreignObject> with native SVG elements
+    //    foreignObject can't render when loaded as an <img> source — this is why html-to-image fails
+    const foreignObjects = clonedSvg.querySelectorAll("foreignObject");
+    for (const fo of foreignObjects) {
+      const div = fo.querySelector("div");
+      if (!div) {
+        fo.remove();
+        continue;
+      }
+      const text = div.textContent ?? "";
+      const x = parseFloat(fo.getAttribute("x") ?? "0");
+      const y = parseFloat(fo.getAttribute("y") ?? "0");
+      const w = parseFloat(fo.getAttribute("width") ?? "0");
+      const h = parseFloat(fo.getAttribute("height") ?? "0");
+      const style = div.getAttribute("style") ?? "";
+      const isVertical = style.includes("vertical-rl");
+      const fontSize = parseFloat(style.match(/font-size:\s*(\d+)/)?.[1] ?? "12");
+      const color = style.match(/color:\s*(#[0-9a-fA-F]+)/)?.[1] ?? "#1f1f1f";
+      const fontWeight = style.includes("font-weight:\s*700") ? "700" : "400";
+
+      const textEl = document.createElementNS("http://www.w3.org/2000/svg", "text");
+      textEl.setAttribute("font-family", "sans-serif");
+      textEl.setAttribute("font-size", String(fontSize));
+      textEl.setAttribute("fill", color);
+      textEl.setAttribute("font-weight", fontWeight);
+
+      if (isVertical && text.length > 0) {
+        // Stack characters vertically using <tspan>
+        const chars = [...text];
+        const startX = x + w / 2;
+        const startY = y + fontSize + 4;
+        chars.forEach((ch, i) => {
+          const tspan = document.createElementNS("http://www.w3.org/2000/svg", "tspan");
+          tspan.setAttribute("x", String(startX));
+          tspan.setAttribute("dy", i === 0 ? String(startY) : String(fontSize + 2));
+          tspan.setAttribute("text-anchor", "middle");
+          tspan.textContent = ch;
+          textEl.appendChild(tspan);
+        });
+      } else {
+        textEl.setAttribute("x", String(x + w / 2));
+        textEl.setAttribute("y", String(y + h / 2 + fontSize / 3));
+        textEl.setAttribute("text-anchor", "middle");
+        textEl.setAttribute("dominant-baseline", "middle");
+        textEl.textContent = text;
+      }
+
+      fo.parentNode?.replaceChild(textEl, fo);
+    }
+
+    // 3. Insert offscreen to compute full content bounds
+    clonedSvg.style.position = "fixed";
+    clonedSvg.style.left = "-99999px";
+    clonedSvg.style.top = "0";
+    clonedSvg.style.overflow = "visible";
+    clonedSvg.removeAttribute("width");
+    clonedSvg.removeAttribute("height");
+    document.body.appendChild(clonedSvg);
+
     try {
-      const dataUrl = await toPng(svgElement as unknown as HTMLElement, {
-        quality: 1,
-        pixelRatio: 2,
-        backgroundColor: "#ffffff",
+      const mainGroup = clonedSvg.querySelector("g");
+      let bboxW = 2400;
+      let bboxH = 2400;
+      let bboxX = -1200;
+      let bboxY = -200;
+
+      if (mainGroup) {
+        try {
+          const bbox = mainGroup.getBBox();
+          bboxW = Math.max(bbox.width, 400);
+          bboxH = Math.max(bbox.height, 400);
+          bboxX = bbox.x;
+          bboxY = bbox.y;
+        } catch {
+          // fallback defaults
+        }
+      }
+
+      const pad = 80;
+      const vw = bboxW + pad * 2;
+      const vh = bboxH + pad * 2;
+      const vx = bboxX - pad;
+      const vy = bboxY - pad;
+
+      clonedSvg.setAttribute("viewBox", `${vx} ${vy} ${vw} ${vh}`);
+      clonedSvg.setAttribute("width", String(vw));
+      clonedSvg.setAttribute("height", String(vh));
+      clonedSvg.style.width = `${vw}px`;
+      clonedSvg.style.height = `${vh}px`;
+
+      // 4. Serialize → Blob → Image → Canvas (3× resolution)
+      const serializer = new XMLSerializer();
+      const svgString = serializer.serializeToString(clonedSvg);
+      const svgBlob = new Blob([svgString], { type: "image/svg+xml;charset=utf-8" });
+      const url = URL.createObjectURL(svgBlob);
+
+      const img = new Image();
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error("SVG image load failed"));
+        img.src = url;
       });
 
-      const link = document.createElement("a");
-      const now = new Date();
-      const dateStr = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
-      link.download = `家谱树-${dateStr}.png`;
-      link.href = dataUrl;
-      link.click();
+      const scale = 3;
+      const canvas = document.createElement("canvas");
+      canvas.width = vw * scale;
+      canvas.height = vh * scale;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        throw new Error("Canvas context unavailable");
+      }
+      ctx.scale(scale, scale);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, vw, vh);
+      ctx.drawImage(img, 0, 0, vw, vh);
+      URL.revokeObjectURL(url);
 
-      setPanelMessage("家谱树图片已导出。");
+      // 5. Download
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          setPanelMessage("导出图片失败，请重试。");
+          return;
+        }
+        const blobUrl = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        const now = new Date();
+        const dateStr = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
+        link.download = `家谱树-${dateStr}.png`;
+        link.href = blobUrl;
+        link.click();
+        URL.revokeObjectURL(blobUrl);
+        setPanelMessage("家谱树图片已导出。");
+      }, "image/png");
     } catch {
       setPanelMessage("导出图片失败，请重试。");
+    } finally {
+      if (clonedSvg.parentNode) {
+        clonedSvg.parentNode.removeChild(clonedSvg);
+      }
     }
   }, []);
 
