@@ -48,7 +48,7 @@ pnpm backup                   # Backup database
 - `AdminUser` — Single admin role; password hashed with bcryptjs
 - `OperationLog` — Audit trail for all CREATE/UPDATE/DELETE/LOGIN actions
 
-**Tree visualization:** `src/lib/tree.ts` — `findTreeRoot()` identifies the root member (member without a father, with most descendants), `buildPaternalSubtree(rootId, maxDepth)` builds the tree including spouse nodes and edges. The tree API is at `/api/tree/root` and `/api/tree/subtree/[memberId]`. The frontend uses `react-d3-tree` (`src/components/tree/genealogy-tree.tsx`).
+**Tree visualization:** `src/lib/tree.ts` — `findTreeRoot()` identifies the root member (member without a father, with most descendants), `buildPaternalSubtree(rootId, maxDepth)` builds the tree including spouse nodes and edges. The tree API is at `/api/tree/root` and `/api/tree/subtree/[memberId]`. The frontend uses `@antv/g6` (`src/components/tree/genealogy-tree.tsx`).
 
 **Validation:** All inputs validated with `zod`. Schemas in `src/lib/validators/`. Relation creation validates gender constraints, duplicate parents, and ancestry cycle detection (BFS in `wouldCreateAncestryCycle`).
 

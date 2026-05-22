@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-const YEAR_MONTH_REGEX = /^\d{4}-(\d{1,2})$/;
+const DATE_REGEX = /^\d{4}-(\d{1,2})(?:-(\d{1,2}))?$/;
 
 function emptyToNull(value: string | null | undefined) {
   if (value == null) {
@@ -11,7 +11,39 @@ function emptyToNull(value: string | null | undefined) {
   return trimmed.length === 0 ? null : trimmed;
 }
 
-const optionalYearMonthSchema = z
+function validateDateParts(year: string, monthRaw: string, dayRaw?: string) {
+  const monthNumber = Number(monthRaw);
+  if (!Number.isInteger(monthNumber) || monthNumber < 1 || monthNumber > 12) {
+    return false;
+  }
+
+  if (dayRaw !== undefined) {
+    const dayNumber = Number(dayRaw);
+    if (!Number.isInteger(dayNumber) || dayNumber < 1) {
+      return false;
+    }
+
+    // Compute days in month (year is always valid here since it's already matched by regex)
+    const yearNumber = Number(year);
+    const daysInMonth = new Date(yearNumber, monthNumber, 0).getDate();
+    if (dayNumber > daysInMonth) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function formatDateParts(year: string, monthRaw: string, dayRaw?: string) {
+  const month = String(Number(monthRaw)).padStart(2, "0");
+  if (dayRaw !== undefined) {
+    const day = String(Number(dayRaw)).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+  }
+  return `${year}-${month}`;
+}
+
+const optionalDateSchema = z
   .string()
   .trim()
   .transform((value) => {
@@ -21,19 +53,17 @@ const optionalYearMonthSchema = z
       return null;
     }
 
-    const match = normalized.match(YEAR_MONTH_REGEX);
+    const match = normalized.match(DATE_REGEX);
     if (!match) {
       return normalized;
     }
 
-    const [year, monthRaw] = normalized.split("-");
-    const monthNumber = Number(monthRaw);
-
-    if (!Number.isInteger(monthNumber) || monthNumber < 1 || monthNumber > 12) {
+    const [, year, monthRaw, dayRaw] = match;
+    if (!validateDateParts(year, monthRaw, dayRaw)) {
       return normalized;
     }
 
-    return `${year}-${String(monthNumber).padStart(2, "0")}`;
+    return formatDateParts(year, monthRaw, dayRaw);
   })
   .nullable()
   .refine((value) => {
@@ -41,15 +71,15 @@ const optionalYearMonthSchema = z
       return true;
     }
 
-    const match = value.match(YEAR_MONTH_REGEX);
+    const match = value.match(DATE_REGEX);
     if (!match) {
       return false;
     }
 
-    const monthNumber = Number(match[1]);
-    return Number.isInteger(monthNumber) && monthNumber >= 1 && monthNumber <= 12;
+    const [, year, monthRaw, dayRaw] = match;
+    return validateDateParts(year, monthRaw, dayRaw);
   }, {
-    message: "出生年月格式应为 YYYY-MM",
+    message: "日期格式应为 YYYY-MM 或 YYYY-MM-DD",
   });
 
 const optionalAddressSchema = z
@@ -93,16 +123,16 @@ const optionalGenerationSchema = z
 
     return parsed;
   })
-  .refine((value) => value === null || (Number.isInteger(value) && value >= 1 && value <= 99), {
-    message: "父系代际应为 1-99 的整数",
+  .refine((value) => value === null || (Number.isInteger(value) && value >= 0 && value <= 99), {
+    message: "父系代际应为 0-99 的整数",
   });
 
 const memberBaseSchema = z.object({
   fullName: z.string().trim().min(1, "姓名不能为空").max(40, "姓名长度不能超过 40 个字符"),
   gender: z.enum(["MALE", "FEMALE", "UNKNOWN"]).default("UNKNOWN"),
-  birthYearMonth: optionalYearMonthSchema.default(null),
+  birthYearMonth: optionalDateSchema.default(null),
   birthCalendar: z.enum(["SOLAR", "LUNAR"]).default("SOLAR"),
-  deathYearMonth: optionalYearMonthSchema.default(null),
+  deathYearMonth: optionalDateSchema.default(null),
   deathCalendar: z.enum(["SOLAR", "LUNAR"]).nullable().default(null),
   remark: optionalRemarkSchema.default(null),
   address: optionalAddressSchema.default(null),

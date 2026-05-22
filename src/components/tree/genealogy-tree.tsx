@@ -96,8 +96,15 @@ interface G6TreeNode {
   children?: G6TreeNode[];
 }
 
-function buildG6TreeData(treeData: TreeApiResponse): G6TreeNode {
+function buildG6TreeData(treeData: TreeApiResponse): {
+  treeRoot: G6TreeNode;
+  spouseEdges: Array<{ id: string; source: string; target: string }>;
+} {
   const nodesById = new Map(treeData.nodes.map((n) => [n.id, n]));
+
+  // Compute root's paternalGeneration for relative display offset
+  const rootNode = nodesById.get(treeData.rootId);
+  const rootGeneration = rootNode?.paternalGeneration ?? null;
 
   const parentEdges = treeData.edges.filter(
     (e) => e.relationType === "FATHER_OF" || e.relationType === "MOTHER_OF",
@@ -119,6 +126,7 @@ function buildG6TreeData(treeData: TreeApiResponse): G6TreeNode {
   }
 
   const visited = new Set<string>();
+  const extraSpouseEdges: Array<{ id: string; source: string; target: string }> = [];
 
   function buildNodeData(memberId: string) {
     const node = nodesById.get(memberId);
@@ -128,11 +136,16 @@ function buildG6TreeData(treeData: TreeApiResponse): G6TreeNode {
     // Convert name to vertical text by inserting newlines between characters
     const name = node.fullName;
     const verticalName = Array.from(name).join("\n");
+    // Compute generation relative to the selected root node
+    const relativeGen =
+      node.paternalGeneration != null && rootGeneration != null
+        ? node.paternalGeneration - rootGeneration
+        : null;
     return {
       memberId: node.id,
       fullName: verticalName,
       gender: node.gender,
-      generation: node.paternalGeneration ?? null,
+      generation: relativeGen,
       hasChildren: childrenByParent.has(node.id),
       spouseNames: sNames,
       childrenCount: node.summary.childrenCount,
@@ -142,58 +155,62 @@ function buildG6TreeData(treeData: TreeApiResponse): G6TreeNode {
     };
   }
 
-  function buildNode(id: string): G6TreeNode {
+  function buildNode(id: string): G6TreeNode | G6TreeNode[] {
     if (visited.has(id)) return { id: `${id}-dup` };
     visited.add(id);
 
     const node = nodesById.get(id);
     if (!node) return { id };
 
-    // Build biological children recursively
+    // Build biological children recursively (may expand into arrays if child has spouses)
     const childIds = childrenByParent.get(id) ?? [];
-    const bioChildren = childIds.map((cid) => buildNode(cid));
+    const bioChildren = childIds.flatMap((cid) => {
+      const result = buildNode(cid);
+      return Array.isArray(result) ? result : [result];
+    });
 
     // Find unvisited spouses
     const sIds = spouseOf.get(id) ?? [];
     const unvisitedSpouses = sIds.filter((sid) => !visited.has(sid) && nodesById.has(sid));
 
-    if (unvisitedSpouses.length === 0) {
-      // No spouses → return node directly with children
-      return {
-        id: node.id,
-        data: buildNodeData(node.id),
-        children: bioChildren.length > 0 ? bioChildren : undefined,
-      };
-    }
-
-    // Has spouses → create a virtual couple container
-    const coupleId = `couple-${node.id}`;
-
-    // Main member node (with its biological children)
+    // Main member node (carries its biological children)
     const mainNode: G6TreeNode = {
       id: node.id,
       data: buildNodeData(node.id),
       children: bioChildren.length > 0 ? bioChildren : undefined,
     };
 
-    // Spouse nodes (flat, no children under them)
+    if (unvisitedSpouses.length === 0) {
+      return mainNode;
+    }
+
+    // Build spouse nodes as siblings at the same level
     const spouseNodes: G6TreeNode[] = unvisitedSpouses.map((sid) => {
       visited.add(sid);
       const sNode = nodesById.get(sid)!;
+      // Record horizontal spouse edge (main member ↔ spouse)
+      extraSpouseEdges.push({
+        id: `spouse-${node.id}-${sid}`,
+        source: node.id,
+        target: sid,
+      });
       return {
         id: sNode.id,
         data: { ...buildNodeData(sNode.id), isSpouse: true },
       };
     });
 
-    return {
-      id: coupleId,
-      data: { nodeType: "couple", fullName: node.fullName },
-      children: [mainNode, ...spouseNodes],
-    };
+    // Return main member + spouses as sibling array
+    return [mainNode, ...spouseNodes];
   }
 
-  return buildNode(treeData.rootId);
+  const rootResult = buildNode(treeData.rootId);
+  // If root has spouses, wrap in an invisible virtual root so the tree still has a single root
+  const treeRoot: G6TreeNode = Array.isArray(rootResult)
+    ? { id: "virtual-root", data: { nodeType: "virtual-root" }, children: rootResult }
+    : rootResult;
+
+  return { treeRoot, spouseEdges: extraSpouseEdges };
 }
 
 type MemberOption = {
@@ -206,6 +223,8 @@ function GenealogyTreeInner() {
   const treeSectionRef = useRef<HTMLElement | null>(null);
   const treeContainerRef = useRef<HTMLDivElement | null>(null);
   const graphRef = useRef<Graph | null>(null);
+  // Track whether the initial data has been loaded (so we know when to auto-fit)
+  const initialDataLoadedRef = useRef(false);
 
   const [autoRootId, setAutoRootId] = useState<string | null>(null);
   const [selectedRootId, setSelectedRootId] = useState<string | null>(null);
@@ -275,14 +294,36 @@ function GenealogyTreeInner() {
     return () => document.removeEventListener("mousedown", handleClick);
   }, [rootDropdownOpen]);
 
-  // Fullscreen state sync
+  // Fullscreen state sync - also listen for Escape to exit
   useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape" && isFullscreen) {
+        setIsFullscreen(false);
+      }
+    }
     function syncFullscreenState() {
-      setIsFullscreen(document.fullscreenElement === treeSectionRef.current);
+      // If browser fullscreen was exited externally, also exit our state
+      if (!document.fullscreenElement && isFullscreen) {
+        setIsFullscreen(false);
+      }
     }
     document.addEventListener("fullscreenchange", syncFullscreenState);
-    return () => document.removeEventListener("fullscreenchange", syncFullscreenState);
-  }, []);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("fullscreenchange", syncFullscreenState);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [isFullscreen]);
+
+  // Lock body scroll when CSS fullscreen is active (prevents background scrolling on mobile)
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const originalOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = originalOverflow;
+    };
+  }, [isFullscreen]);
 
   // Initialize: load root and members
   useEffect(() => {
@@ -361,38 +402,19 @@ function GenealogyTreeInner() {
     return () => { active = false; };
   }, [depth, reloadToken, selectedRootId]);
 
-  // ---- G6 Graph lifecycle ----
+  // ---- G6 Graph: create once on mount, destroy on unmount ----
   useEffect(() => {
-    if (!treeContainerRef.current || !treeData) return;
-
-    // Destroy previous graph instance
-    if (graphRef.current) {
-      graphRef.current.destroy();
-      graphRef.current = null;
-    }
-
-    const treeRoot = buildG6TreeData(treeData);
-    const graphData = treeToGraphData(treeRoot);
-
-    // Annotate edges that go to spouse nodes
-    if (graphData.edges && graphData.nodes) {
-      for (const edge of graphData.edges) {
-        const targetNode = graphData.nodes.find((n) => n.id === edge.target);
-        if (targetNode?.data?.isSpouse) {
-          edge.data = { ...edge.data, relationType: "SPOUSE_OF" };
-        }
-      }
-    }
+    if (!treeContainerRef.current) return;
 
     const graph = new Graph({
       container: treeContainerRef.current,
       width: treeContainerRef.current.clientWidth,
       height: treeContainerRef.current.clientHeight,
-      data: graphData,
+      data: { nodes: [], edges: [] },
       node: {
         type: "rect",
         style: (d: NodeData) => {
-          if (d.data?.nodeType === "couple") {
+          if (d.data?.nodeType === "virtual-root") {
             return {
               size: [1, 1],
               fill: "transparent",
@@ -401,19 +423,21 @@ function GenealogyTreeInner() {
               labelText: "",
             };
           }
-          const isSpouse = (d.data?.isSpouse as boolean) ?? false;
+          const gender = (d.data?.gender as string) ?? "UNKNOWN";
           const gen = d.data?.generation as number | null;
+          const isFemale = gender === "FEMALE";
+          const isMale = gender === "MALE";
           return {
             size: [30, 96],
             radius: 8,
-            fill: isSpouse ? "#fff7ed" : "#fff",
-            stroke: isSpouse ? "#f59e0b" : "#8b4513",
+            fill: isFemale ? "#fdf2f8" : isMale ? "#fff" : "#f9fafb",
+            stroke: isFemale ? "#ec4899" : isMale ? "#8b4513" : "#9ca3af",
             lineWidth: 1.2,
             labelText: (d.data?.fullName as string) ?? "",
             labelPlacement: "center",
             labelFontSize: 14,
-            labelFontWeight: isSpouse ? 400 : 700,
-            labelFill: isSpouse ? "#92400e" : "#1f1f1f",
+            labelFontWeight: 700,
+            labelFill: isFemale ? "#be185d" : isMale ? "#1f1f1f" : "#6b7280",
             labelOffsetY: 0,
             labelLineHeight: 18,
             badges: gen != null
@@ -437,9 +461,11 @@ function GenealogyTreeInner() {
       edge: {
         type: "polyline",
         style: {
-          stroke: (d: EdgeData) =>
-            d.data?.relationType === "SPOUSE_OF" ? "#f59e0b" : "#8b4513",
-          lineWidth: 1.2,
+          stroke: (d: EdgeData) => {
+            if (d.data?.hidden) return "transparent";
+            return d.data?.relationType === "SPOUSE_OF" ? "#f59e0b" : "#8b4513";
+          },
+          lineWidth: (d: EdgeData) => (d.data?.hidden ? 0 : 1.2),
           lineDash: (d: EdgeData) =>
             d.data?.relationType === "SPOUSE_OF" ? [5, 5] : undefined,
         },
@@ -448,16 +474,17 @@ function GenealogyTreeInner() {
         type: "compact-box",
         direction: "TB",
         getWidth: (d: { data?: { nodeType?: string } }) =>
-          d?.data?.nodeType === "couple" ? 1 : 38,
+          d?.data?.nodeType === "virtual-root" ? 1 : 38,
         getHeight: (d: { data?: { nodeType?: string } }) =>
-          d?.data?.nodeType === "couple" ? 1 : 100,
+          d?.data?.nodeType === "virtual-root" ? 1 : 100,
         getVGap: (d: { data?: { nodeType?: string } }) =>
-          d?.data?.nodeType === "couple" ? 0 : 6,
+          d?.data?.nodeType === "virtual-root" ? 0 : 6,
         getHGap: () => 10,
       },
       behaviors: [
         "drag-canvas",
-        "zoom-canvas",
+        { type: "zoom-canvas", trigger: [] },
+        { type: "zoom-canvas", trigger: ["pinch"] },
         {
           type: "collapse-expand",
           trigger: "dblclick",
@@ -487,7 +514,6 @@ function GenealogyTreeInner() {
           },
         },
       ],
-      autoFit: "view",
     } as GraphOptions);
 
     // Node click → select
@@ -500,11 +526,8 @@ function GenealogyTreeInner() {
       }
     });
 
-    graph.render().catch(() => {
-      setError("家谱树渲染失败。");
-    });
-
     graphRef.current = graph;
+    initialDataLoadedRef.current = false;
 
     return () => {
       if (graphRef.current) {
@@ -516,6 +539,49 @@ function GenealogyTreeInner() {
         graphRef.current = null;
       }
     };
+  }, []);
+
+  // ---- G6 Graph: hot-update data when treeData changes ----
+  useEffect(() => {
+    if (!graphRef.current || !treeData) return;
+
+    const { treeRoot, spouseEdges } = buildG6TreeData(treeData);
+    const graphData = treeToGraphData(treeRoot);
+
+    // Add spouse edges as extra edges to the graph
+    if (graphData.edges && spouseEdges.length > 0) {
+      for (const spouseEdge of spouseEdges) {
+        graphData.edges.push({
+          id: spouseEdge.id,
+          source: spouseEdge.source,
+          target: spouseEdge.target,
+          data: { relationType: "SPOUSE_OF" },
+        });
+      }
+    }
+
+    // Hide tree edges that point to spouse nodes (parent → daughter/son-in-law)
+    if (graphData.edges && graphData.nodes) {
+      for (const edge of graphData.edges) {
+        if (edge.data?.relationType === "SPOUSE_OF") continue;
+        const targetNode = graphData.nodes.find((n) => n.id === edge.target);
+        if (targetNode?.data?.isSpouse) {
+          edge.data = { ...edge.data, hidden: true };
+        }
+      }
+    }
+
+    // Hot update: swap data and re-render without destroying the graph instance
+    graphRef.current.setData(graphData);
+    graphRef.current.render().then(() => {
+      // Auto-fit only on the very first data load; thereafter preserve user's viewport
+      if (!initialDataLoadedRef.current) {
+        graphRef.current?.fitView();
+        initialDataLoadedRef.current = true;
+      }
+    }).catch(() => {
+      setError("家谱树渲染失败。");
+    });
   }, [treeData]);
 
   // Resize handler
@@ -548,14 +614,23 @@ function GenealogyTreeInner() {
   }
 
   async function toggleFullscreen() {
-    const container = treeSectionRef.current;
-    if (!container) return;
-
-    if (document.fullscreenElement === container) {
-      await document.exitFullscreen();
+    // Use CSS-based fullscreen (works on all platforms including iOS Safari)
+    if (isFullscreen) {
+      setIsFullscreen(false);
+      // Also exit browser fullscreen if active
+      if (document.fullscreenElement) {
+        await document.exitFullscreen().catch(() => {});
+      }
       return;
     }
-    await container.requestFullscreen();
+    setIsFullscreen(true);
+    // Also try browser fullscreen API for desktop (hides browser chrome)
+    const container = treeSectionRef.current;
+    if (container) {
+      await container.requestFullscreen().catch(() => {
+        // Fullscreen API not supported or denied; CSS fullscreen is sufficient
+      });
+    }
   }
 
   const exportTreeAsImage = useCallback(async () => {
@@ -702,7 +777,7 @@ function GenealogyTreeInner() {
         birthCalendar: "SOLAR",
         aliveStatus: "UNKNOWN",
         paternalGeneration:
-          childForm.relationType === "FATHER_OF" && selectedNode.paternalGeneration
+          childForm.relationType === "FATHER_OF" && selectedNode.paternalGeneration != null
             ? selectedNode.paternalGeneration + 1
             : null,
       },
@@ -860,8 +935,11 @@ function GenealogyTreeInner() {
       {/* ---- Tree Canvas ---- */}
       <div className="mt-6 grid gap-4 lg:gap-6">
         <div
-          className="relative h-[430px] overflow-hidden rounded-[24px] border border-[color:var(--border)] bg-white sm:h-[560px] lg:h-[680px] data-[fullscreen=true]:h-screen data-[fullscreen=true]:rounded-none data-[fullscreen=true]:border-0"
-          data-fullscreen={isFullscreen}
+          className={`relative overflow-hidden bg-white ${
+            isFullscreen
+              ? "tree-fullscreen"
+              : "h-[430px] sm:h-[560px] lg:h-[680px] rounded-[24px] border border-[color:var(--border)]"
+          }`}
         >
           <div className="absolute right-3 top-3 z-20 flex gap-2">
             <button
@@ -887,7 +965,7 @@ function GenealogyTreeInner() {
           {loading ? (
             <div className="flex h-full items-center justify-center text-sm text-[color:var(--muted)]">家谱树加载中...</div>
           ) : (
-            <div ref={treeContainerRef} className="h-full w-full" />
+            <div ref={treeContainerRef} className="h-full w-full" style={{ touchAction: "none", overscrollBehavior: "none", userSelect: "none", WebkitUserSelect: "none" }} />
           )}
         </div>
       </div>

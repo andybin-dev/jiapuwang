@@ -437,7 +437,7 @@ export function MemberManagement({ initialMembers, role }: Props) {
         birthCalendar: "SOLAR",
         aliveStatus: "UNKNOWN",
         paternalGeneration:
-          childForm.relationType === "FATHER_OF" && detailMember.paternalGeneration
+          childForm.relationType === "FATHER_OF" && detailMember.paternalGeneration != null
             ? detailMember.paternalGeneration + 1
             : null,
       },

@@ -139,9 +139,9 @@ export function MemberFormModal({
 
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block text-sm text-[color:var(--muted)]">
-              出生时间（YYYY-MM）
+              出生时间（YYYY-MM-DD）
               <input
-                type="month"
+                type="date"
                 value={formState.birthYearMonth}
                 onChange={(event) => onFormStateChange({ ...formState, birthYearMonth: event.target.value })}
                 className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-4 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
@@ -163,9 +163,9 @@ export function MemberFormModal({
 
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block text-sm text-[color:var(--muted)]">
-              去世时间（YYYY-MM）
+              去世时间（YYYY-MM-DD）
               <input
-                type="month"
+                type="date"
                 value={formState.deathYearMonth}
                 onChange={(event) => onFormStateChange({ ...formState, deathYearMonth: event.target.value })}
                 className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-4 py-3 text-sm outline-none focus:border-[color:var(--accent)]"

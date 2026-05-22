@@ -156,4 +156,24 @@ export function clearSessionCookie(request: NextRequest, response: NextResponse)
   });
 }
 
+/**
+ * Get the correct origin URL from the request, respecting forwarded headers
+ * from reverse proxies (e.g. nginx, Docker port mapping).
+ */
+export function getRequestOrigin(request: NextRequest): string {
+  const forwardedHost = request.headers.get("x-forwarded-host");
+  if (forwardedHost) {
+    const proto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() || "https";
+    return `${proto}://${forwardedHost.split(",")[0]?.trim()}`;
+  }
+  // Use the Host header directly instead of nextUrl.origin, because
+  // nextUrl.origin may be localhost when Next.js rewrites the URL internally.
+  const host = request.headers.get("host");
+  if (host) {
+    const proto = isHttpsRequest(request) ? "https" : "http";
+    return `${proto}://${host}`;
+  }
+  return request.nextUrl.origin;
+}
+
 export { AUTH_COOKIE_NAME };
