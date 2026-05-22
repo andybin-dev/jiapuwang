@@ -550,7 +550,9 @@ export function MemberManagement({ initialMembers, role }: Props) {
 
                   <div className="mt-3 space-y-1 text-sm text-[color:var(--muted)]">
                     <p>出生：{formatYearMonthWithCalendar(member.birthYearMonth, member.birthCalendar)}</p>
-                    <p>去世：{formatYearMonthWithCalendar(member.deathYearMonth, member.deathCalendar)}</p>
+                    {member.aliveStatus !== "ALIVE" && member.deathYearMonth ? (
+                      <p>去世：{formatYearMonthWithCalendar(member.deathYearMonth, member.deathCalendar)}</p>
+                    ) : null}
                     <p>备注：{member.remark ?? "-"}</p>
                   </div>
 
@@ -616,7 +618,9 @@ export function MemberManagement({ initialMembers, role }: Props) {
                         {formatYearMonthWithCalendar(member.birthYearMonth, member.birthCalendar)}
                       </td>
                       <td className="px-4 py-3 text-[color:var(--muted)]">
-                        {formatYearMonthWithCalendar(member.deathYearMonth, member.deathCalendar)}
+                        {member.aliveStatus !== "ALIVE" && member.deathYearMonth
+                          ? formatYearMonthWithCalendar(member.deathYearMonth, member.deathCalendar)
+                          : "-"}
                       </td>
                       <td className="px-4 py-3 text-[color:var(--muted)]">{member.paternalGeneration ?? "未填写"}</td>
                       <td className="px-4 py-3 text-[color:var(--muted)]">{aliveStatusLabel(member.aliveStatus)}</td>

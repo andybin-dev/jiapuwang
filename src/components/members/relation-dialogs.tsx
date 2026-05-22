@@ -92,7 +92,8 @@ export function AddChildDialog({ open, form, saving, onClose, onChange, onSubmit
           <label className="block text-sm text-[color:var(--muted)]">
             出生日期（可选）
             <input
-              type="date"
+              type="text"
+              placeholder="如 1992-01-10"
               value={form.birthYearMonth}
               onChange={(event) => onChange({ ...form, birthYearMonth: event.target.value })}
               className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-3 py-2 text-sm"
@@ -156,7 +157,8 @@ export function AddSpouseDialog({ open, form, saving, onClose, onChange, onSubmi
             <label className="block text-sm text-[color:var(--muted)]">
               出生日期（可选）
               <input
-                type="date"
+                type="text"
+                placeholder="如 1992-01-10"
                 value={form.birthYearMonth}
                 onChange={(event) => onChange({ ...form, birthYearMonth: event.target.value })}
                 className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-3 py-2 text-sm"

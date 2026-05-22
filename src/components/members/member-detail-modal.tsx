@@ -65,7 +65,7 @@ function calendarLabel(value: "SOLAR" | "LUNAR" | null) {
 
 function formatYearMonth(value: string | null, calendar: "SOLAR" | "LUNAR" | null) {
   if (!value) {
-    return "未填";
+    return "未填写";
   }
 
   const calendarText = calendarLabel(calendar);
@@ -108,7 +108,9 @@ export function MemberDetailModal({
 
         <div className="mt-4 space-y-2 rounded-2xl border border-[color:var(--border)] bg-[color:var(--surface)] p-4 text-sm text-[color:var(--muted)]">
           <p>出生：{formatYearMonth(member.birthYearMonth, member.birthCalendar)}</p>
-          <p>去世：{formatYearMonth(member.deathYearMonth, member.deathCalendar)}</p>
+          {member.aliveStatus !== "ALIVE" && member.deathYearMonth ? (
+            <p>去世：{formatYearMonth(member.deathYearMonth, member.deathCalendar)}</p>
+          ) : null}
           <p>地址：{member.address ?? "未填写"}</p>
           <p>备注：{member.remark ?? "无"}</p>
           {member.summary ? (

@@ -141,7 +141,8 @@ export function MemberFormModal({
             <label className="block text-sm text-[color:var(--muted)]">
               出生时间（YYYY-MM-DD）
               <input
-                type="date"
+                type="text"
+                placeholder="如 1992-01-10"
                 value={formState.birthYearMonth}
                 onChange={(event) => onFormStateChange({ ...formState, birthYearMonth: event.target.value })}
                 className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-4 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
@@ -165,7 +166,8 @@ export function MemberFormModal({
             <label className="block text-sm text-[color:var(--muted)]">
               去世时间（YYYY-MM-DD）
               <input
-                type="date"
+                type="text"
+                placeholder="如 2020-05-20"
                 value={formState.deathYearMonth}
                 onChange={(event) => onFormStateChange({ ...formState, deathYearMonth: event.target.value })}
                 className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-4 py-3 text-sm outline-none focus:border-[color:var(--accent)]"

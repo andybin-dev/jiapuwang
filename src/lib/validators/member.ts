@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-const DATE_REGEX = /^\d{4}-(\d{1,2})(?:-(\d{1,2}))?$/;
+const DATE_REGEX = /^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?$/;
 
 function emptyToNull(value: string | null | undefined) {
   if (value == null) {
