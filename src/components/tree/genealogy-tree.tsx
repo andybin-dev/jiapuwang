@@ -223,8 +223,6 @@ function GenealogyTreeInner() {
   const treeSectionRef = useRef<HTMLElement | null>(null);
   const treeContainerRef = useRef<HTMLDivElement | null>(null);
   const graphRef = useRef<Graph | null>(null);
-  // Track whether the initial data has been loaded (so we know when to auto-fit)
-  const initialDataLoadedRef = useRef(false);
 
   const [autoRootId, setAutoRootId] = useState<string | null>(null);
   const [selectedRootId, setSelectedRootId] = useState<string | null>(null);
@@ -402,15 +400,51 @@ function GenealogyTreeInner() {
     return () => { active = false; };
   }, [depth, reloadToken, selectedRootId]);
 
-  // ---- G6 Graph: create once on mount, destroy on unmount ----
+  // ---- G6 Graph lifecycle: create on first data, hot-update thereafter ----
   useEffect(() => {
-    if (!treeContainerRef.current) return;
+    if (!treeContainerRef.current || !treeData) return;
 
+    const { treeRoot, spouseEdges } = buildG6TreeData(treeData);
+    const graphData = treeToGraphData(treeRoot);
+
+    // Add spouse edges as extra edges to the graph
+    if (graphData.edges && spouseEdges.length > 0) {
+      for (const spouseEdge of spouseEdges) {
+        graphData.edges.push({
+          id: spouseEdge.id,
+          source: spouseEdge.source,
+          target: spouseEdge.target,
+          data: { relationType: "SPOUSE_OF" },
+        });
+      }
+    }
+
+    // Hide tree edges that point to spouse nodes (parent → daughter/son-in-law)
+    if (graphData.edges && graphData.nodes) {
+      for (const edge of graphData.edges) {
+        if (edge.data?.relationType === "SPOUSE_OF") continue;
+        const targetNode = graphData.nodes.find((n) => n.id === edge.target);
+        if (targetNode?.data?.isSpouse) {
+          edge.data = { ...edge.data, hidden: true };
+        }
+      }
+    }
+
+    // Hot update: if graph already exists, just swap data and re-render
+    if (graphRef.current) {
+      graphRef.current.setData(graphData);
+      graphRef.current.render().catch(() => {
+        setError("家谱树渲染失败。");
+      });
+      return;
+    }
+
+    // First render: create graph from scratch (without autoFit — we handle it manually)
     const graph = new Graph({
       container: treeContainerRef.current,
       width: treeContainerRef.current.clientWidth,
       height: treeContainerRef.current.clientHeight,
-      data: { nodes: [], edges: [] },
+      data: graphData,
       node: {
         type: "rect",
         style: (d: NodeData) => {
@@ -526,9 +560,20 @@ function GenealogyTreeInner() {
       }
     });
 
-    graphRef.current = graph;
-    initialDataLoadedRef.current = false;
+    graph.render().then(() => {
+      // Fit view only on first load; subsequent hot-updates preserve viewport
+      graphRef.current?.fitView();
+    }).catch(() => {
+      setError("家谱树渲染失败。");
+    });
 
+    graphRef.current = graph;
+    // No cleanup returned here — graph is preserved for hot updates.
+    // Destruction is handled by the unmount-only effect below.
+  }, [treeData]);
+
+  // ---- G6 Graph: destroy only on component unmount ----
+  useEffect(() => {
     return () => {
       if (graphRef.current) {
         try {
@@ -540,49 +585,6 @@ function GenealogyTreeInner() {
       }
     };
   }, []);
-
-  // ---- G6 Graph: hot-update data when treeData changes ----
-  useEffect(() => {
-    if (!graphRef.current || !treeData) return;
-
-    const { treeRoot, spouseEdges } = buildG6TreeData(treeData);
-    const graphData = treeToGraphData(treeRoot);
-
-    // Add spouse edges as extra edges to the graph
-    if (graphData.edges && spouseEdges.length > 0) {
-      for (const spouseEdge of spouseEdges) {
-        graphData.edges.push({
-          id: spouseEdge.id,
-          source: spouseEdge.source,
-          target: spouseEdge.target,
-          data: { relationType: "SPOUSE_OF" },
-        });
-      }
-    }
-
-    // Hide tree edges that point to spouse nodes (parent → daughter/son-in-law)
-    if (graphData.edges && graphData.nodes) {
-      for (const edge of graphData.edges) {
-        if (edge.data?.relationType === "SPOUSE_OF") continue;
-        const targetNode = graphData.nodes.find((n) => n.id === edge.target);
-        if (targetNode?.data?.isSpouse) {
-          edge.data = { ...edge.data, hidden: true };
-        }
-      }
-    }
-
-    // Hot update: swap data and re-render without destroying the graph instance
-    graphRef.current.setData(graphData);
-    graphRef.current.render().then(() => {
-      // Auto-fit only on the very first data load; thereafter preserve user's viewport
-      if (!initialDataLoadedRef.current) {
-        graphRef.current?.fitView();
-        initialDataLoadedRef.current = true;
-      }
-    }).catch(() => {
-      setError("家谱树渲染失败。");
-    });
-  }, [treeData]);
 
   // Resize handler
   useEffect(() => {
