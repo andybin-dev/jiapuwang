@@ -9,6 +9,7 @@ type CreateMemberPayload = {
   birthCalendar: "SOLAR" | "LUNAR";
   aliveStatus: "ALIVE" | "DECEASED" | "UNKNOWN";
   paternalGeneration?: number | null;
+  birthOrder?: string;
 };
 
 type CreatedMember = {
@@ -23,6 +24,7 @@ type CreatedMember = {
   address: string | null;
   aliveStatus: "ALIVE" | "DECEASED" | "UNKNOWN";
   paternalGeneration: number | null;
+  birthOrder: number | null;
 };
 
 type CreateRelationPayload = {

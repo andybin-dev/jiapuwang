@@ -16,6 +16,7 @@ type TreeNodeData = {
   fullName: string;
   gender: "MALE" | "FEMALE" | "UNKNOWN";
   paternalGeneration: number | null;
+  birthOrder: number | null;
   birthYearMonth: string | null;
   birthCalendar: "SOLAR" | "LUNAR" | null;
   deathYearMonth: string | null;
@@ -45,6 +46,7 @@ type TreeApiResponse = {
     fullName: string;
     gender: "MALE" | "FEMALE" | "UNKNOWN";
     paternalGeneration: number | null;
+    birthOrder: number | null;
     birthYearMonth: string | null;
     birthCalendar: "SOLAR" | "LUNAR" | null;
     deathYearMonth: string | null;
@@ -146,6 +148,7 @@ function buildG6TreeData(treeData: TreeApiResponse): {
       fullName: verticalName,
       gender: node.gender,
       generation: relativeGen,
+      birthOrder: node.birthOrder,
       hasChildren: childrenByParent.has(node.id),
       spouseNames: sNames,
       childrenCount: node.summary.childrenCount,
@@ -164,7 +167,15 @@ function buildG6TreeData(treeData: TreeApiResponse): {
 
     // Build biological children recursively (may expand into arrays if child has spouses)
     const childIds = childrenByParent.get(id) ?? [];
-    const bioChildren = childIds.flatMap((cid) => {
+    // Sort children by birthOrder (lower = older = left side)
+    const sortedChildIds = [...childIds].sort((a, b) => {
+      const nodeA = nodesById.get(a);
+      const nodeB = nodesById.get(b);
+      const orderA = nodeA?.birthOrder ?? Infinity;
+      const orderB = nodeB?.birthOrder ?? Infinity;
+      return orderA - orderB;
+    });
+    const bioChildren = sortedChildIds.flatMap((cid) => {
       const result = buildNode(cid);
       return Array.isArray(result) ? result : [result];
     });
@@ -261,6 +272,7 @@ function GenealogyTreeInner() {
     fullName: "",
     gender: "UNKNOWN",
     birthYearMonth: "",
+    birthOrder: "",
     relationType: "FATHER_OF",
   });
   const [savingChild, setSavingChild] = useState(false);
@@ -472,8 +484,46 @@ function GenealogyTreeInner() {
           }
           const gender = (d.data?.gender as string) ?? "UNKNOWN";
           const gen = d.data?.generation as number | null;
+          const birthOrder = d.data?.birthOrder as number | null;
           const isFemale = gender === "FEMALE";
           const isMale = gender === "MALE";
+          const badgesList: Array<{
+            text: string;
+            placement: string;
+            fontSize: number;
+            fill: string;
+            backgroundFill: string;
+            backgroundRadius: number;
+            padding: [number, number];
+            offsetX: number;
+            offsetY: number;
+          }> = [];
+          if (gen != null) {
+            badgesList.push({
+              text: `${gen}`,
+              placement: "right-top",
+              fontSize: 9,
+              fill: "#fff",
+              backgroundFill: "#8b4513",
+              backgroundRadius: 6,
+              padding: [1, 4],
+              offsetX: -2,
+              offsetY: -2,
+            });
+          }
+          if (birthOrder != null) {
+            badgesList.push({
+              text: `${birthOrder}`,
+              placement: "left-top",
+              fontSize: 9,
+              fill: "#fff",
+              backgroundFill: "#d97706",
+              backgroundRadius: 6,
+              padding: [1, 4],
+              offsetX: 2,
+              offsetY: -2,
+            });
+          }
           return {
             size: [30, 96],
             radius: 8,
@@ -487,21 +537,15 @@ function GenealogyTreeInner() {
             labelFill: isFemale ? "#be185d" : isMale ? "#1f1f1f" : "#6b7280",
             labelOffsetY: 0,
             labelLineHeight: 18,
-            badges: gen != null
-              ? [
-                  {
-                    text: `${gen}`,
-                    placement: "right-top",
-                    fontSize: 9,
-                    fill: "#fff",
-                    backgroundFill: "#8b4513",
-                    backgroundRadius: 6,
-                    padding: [1, 4],
-                    offsetX: -2,
-                    offsetY: -2,
-                  },
-                ]
-              : undefined,
+            // Ports: define anchor points so edges connect to the node outline
+            // instead of the center. G6 v5 auto-selects the nearest port.
+            ports: [
+              { key: "top", placement: [0.5, 0] },
+              { key: "bottom", placement: [0.5, 1] },
+              { key: "left", placement: [0, 0.5] },
+              { key: "right", placement: [1, 0.5] },
+            ],
+            badges: badgesList.length > 0 ? badgesList : undefined,
           };
         },
       },
@@ -545,12 +589,14 @@ function GenealogyTreeInner() {
             if (!item?.data) return "";
             const name = ((item.data.fullName as string) ?? "").replace(/\n/g, "");
             const gen = item.data.generation as number | null;
+            const birthOrder = item.data.birthOrder as number | null;
             const spouses = item.data.spouseNames as string[] | undefined;
             const alive = item.data.aliveStatus as string ?? "";
             const birth = item.data.birth as string ?? "";
             const death = item.data.death as string ?? "";
             const lines: string[] = [];
             if (gen != null) lines.push(`${gen}代`);
+            if (birthOrder != null) lines.push(`排行第${birthOrder}`);
             if (alive) lines.push(alive);
             if (birth) lines.push(`生:${birth}`);
             if (death) lines.push(`卒:${death}`);
@@ -693,6 +739,7 @@ function GenealogyTreeInner() {
       address: selectedNode.address ?? "",
       remark: selectedNode.remark ?? "",
       paternalGeneration: selectedNode.paternalGeneration == null ? "" : String(selectedNode.paternalGeneration),
+      birthOrder: selectedNode.birthOrder == null ? "" : String(selectedNode.birthOrder),
     });
     clearSelectedImages();
     setEditOpen(true);
@@ -705,6 +752,7 @@ function GenealogyTreeInner() {
       fullName: "",
       gender: "UNKNOWN",
       birthYearMonth: "",
+      birthOrder: "",
       relationType: defaultRelation,
     });
     setAddChildOpen(true);
@@ -789,6 +837,7 @@ function GenealogyTreeInner() {
         fullName: childForm.fullName,
         gender: childForm.gender,
         birthYearMonth: childForm.birthYearMonth,
+        birthOrder: childForm.birthOrder,
         birthCalendar: "SOLAR",
         aliveStatus: "UNKNOWN",
         paternalGeneration:
@@ -1042,6 +1091,7 @@ function GenealogyTreeInner() {
           address: "",
           remark: "",
           paternalGeneration: "",
+          birthOrder: "",
         }}
         isPending={savingEdit}
         selectedImageFilesCount={selectedImageFiles.length}

@@ -75,6 +75,7 @@ model FamilyMember {
   address            String?
   aliveStatus        AliveStatus      @default(UNKNOWN)
   paternalGeneration Int?
+  birthOrder         Int?
   createdAt          DateTime         @default(now())
   updatedAt          DateTime         @updatedAt
   outgoingRelations  MemberRelation[] @relation("RelationFrom")

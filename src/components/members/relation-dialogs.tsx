@@ -8,6 +8,7 @@ export type ChildFormState = {
   fullName: string;
   gender: "MALE" | "FEMALE" | "UNKNOWN";
   birthYearMonth: string;
+  birthOrder: string;
   relationType: "FATHER_OF" | "MOTHER_OF";
 };
 
@@ -96,6 +97,19 @@ export function AddChildDialog({ open, form, saving, onClose, onChange, onSubmit
               placeholder="如 1992-01-10"
               value={form.birthYearMonth}
               onChange={(event) => onChange({ ...form, birthYearMonth: event.target.value })}
+              className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-3 py-2 text-sm"
+            />
+          </label>
+
+          <label className="block text-sm text-[color:var(--muted)]">
+            兄弟姐妹排行（可选）
+            <input
+              type="number"
+              min={1}
+              max={99}
+              value={form.birthOrder}
+              onChange={(event) => onChange({ ...form, birthOrder: event.target.value })}
+              placeholder="例如 1 表示老大"
               className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-3 py-2 text-sm"
             />
           </label>

@@ -14,6 +14,7 @@ export type TreeApiNode = {
   fullName: string;
   gender: "MALE" | "FEMALE" | "UNKNOWN";
   paternalGeneration: number | null;
+  birthOrder: number | null;
   birthYearMonth: string | null;
   birthCalendar: "SOLAR" | "LUNAR" | null;
   deathYearMonth: string | null;
@@ -222,6 +223,7 @@ export async function buildPaternalSubtree(rootId: string, maxDepth: number | nu
         fullName: true,
         gender: true,
         paternalGeneration: true,
+        birthOrder: true,
         birthYearMonth: true,
         birthCalendar: true,
         deathYearMonth: true,
@@ -304,6 +306,7 @@ export async function buildPaternalSubtree(rootId: string, maxDepth: number | nu
     fullName: member.fullName,
     gender: member.gender,
     paternalGeneration: member.paternalGeneration,
+    birthOrder: member.birthOrder,
     birthYearMonth: member.birthYearMonth,
     birthCalendar: member.birthCalendar,
     deathYearMonth: member.deathYearMonth,

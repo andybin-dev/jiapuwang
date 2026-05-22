@@ -13,6 +13,7 @@ export type MemberUpsertPayload = {
   address: string;
   aliveStatus: "ALIVE" | "DECEASED" | "UNKNOWN";
   paternalGeneration: string;
+  birthOrder: string;
 };
 
 export type UpsertedMember = {
@@ -27,6 +28,7 @@ export type UpsertedMember = {
   address: string | null;
   aliveStatus: "ALIVE" | "DECEASED" | "UNKNOWN";
   paternalGeneration: number | null;
+  birthOrder: number | null;
 };
 
 type UpsertMemberResult =

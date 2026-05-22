@@ -25,6 +25,7 @@ export type MemberDetailData = {
   gender: "MALE" | "FEMALE" | "UNKNOWN";
   aliveStatus: "ALIVE" | "DECEASED" | "UNKNOWN";
   paternalGeneration: number | null;
+  birthOrder: number | null;
   birthYearMonth: string | null;
   birthCalendar: "SOLAR" | "LUNAR" | null;
   deathYearMonth: string | null;
@@ -99,6 +100,7 @@ export function MemberDetailModal({
             <h4 className="text-xl font-[family-name:var(--font-serif)]">{member.fullName}</h4>
             <p className="mt-1 text-sm text-[color:var(--muted)]">
               {genderLabel(member.gender)} · {aliveStatusLabel(member.aliveStatus)} · {member.paternalGeneration ?? "未定"} 代
+              {member.birthOrder != null ? ` · 排行第${member.birthOrder}` : ""}
             </p>
           </div>
           <button type="button" onClick={onClose} className="rounded-xl border border-[color:var(--border)] px-3 py-1 text-xs">
@@ -112,6 +114,7 @@ export function MemberDetailModal({
             <p>去世：{formatYearMonth(member.deathYearMonth, member.deathCalendar)}</p>
           ) : null}
           <p>地址：{member.address ?? "未填写"}</p>
+          <p>排行：{member.birthOrder != null ? `第${member.birthOrder}` : "未填写"}</p>
           <p>备注：{member.remark ?? "无"}</p>
           {member.summary ? (
             <>

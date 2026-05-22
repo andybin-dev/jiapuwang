@@ -30,6 +30,7 @@ type MemberItem = {
   address: string | null;
   aliveStatus: "ALIVE" | "DECEASED" | "UNKNOWN";
   paternalGeneration: number | null;
+  birthOrder: number | null;
   images: MemberImageItem[];
 };
 
@@ -51,6 +52,7 @@ type FormState = {
   address: string;
   aliveStatus: MemberItem["aliveStatus"];
   paternalGeneration: string;
+  birthOrder: string;
 };
 
 const emptyFormState: FormState = {
@@ -64,6 +66,7 @@ const emptyFormState: FormState = {
   address: "",
   aliveStatus: "UNKNOWN",
   paternalGeneration: "",
+  birthOrder: "",
 };
 
 function mapMemberToFormState(member: MemberItem): FormState {
@@ -78,6 +81,7 @@ function mapMemberToFormState(member: MemberItem): FormState {
     address: member.address ?? "",
     aliveStatus: member.aliveStatus,
     paternalGeneration: member.paternalGeneration == null ? "" : String(member.paternalGeneration),
+    birthOrder: member.birthOrder == null ? "" : String(member.birthOrder),
   };
 }
 
@@ -153,6 +157,7 @@ export function MemberManagement({ initialMembers, role }: Props) {
     fullName: "",
     gender: "UNKNOWN",
     birthYearMonth: "",
+    birthOrder: "",
     relationType: "FATHER_OF",
   });
   const [savingChild, setSavingChild] = useState(false);
@@ -252,6 +257,7 @@ export function MemberManagement({ initialMembers, role }: Props) {
         address: formState.address,
         aliveStatus: formState.aliveStatus,
         paternalGeneration: formState.paternalGeneration,
+        birthOrder: formState.birthOrder,
       };
 
       const result = await upsertMember({
@@ -402,6 +408,7 @@ export function MemberManagement({ initialMembers, role }: Props) {
       fullName: "",
       gender: "UNKNOWN",
       birthYearMonth: "",
+      birthOrder: "",
       relationType: defaultRelation,
     });
     setAddChildOpen(true);
@@ -434,6 +441,7 @@ export function MemberManagement({ initialMembers, role }: Props) {
         fullName: childForm.fullName,
         gender: childForm.gender,
         birthYearMonth: childForm.birthYearMonth,
+        birthOrder: childForm.birthOrder,
         birthCalendar: "SOLAR",
         aliveStatus: "UNKNOWN",
         paternalGeneration:
@@ -544,6 +552,7 @@ export function MemberManagement({ initialMembers, role }: Props) {
                       <h4 className="text-base font-semibold">{member.fullName}</h4>
                       <p className="mt-1 text-xs text-[color:var(--muted)]">
                         {genderLabel(member.gender)} · {aliveStatusLabel(member.aliveStatus)} · {member.paternalGeneration ?? "未定"} 代
+                        {member.birthOrder != null ? ` · 排行第${member.birthOrder}` : ""}
                       </p>
                     </div>
                   </div>
@@ -597,6 +606,7 @@ export function MemberManagement({ initialMembers, role }: Props) {
                   <th className="px-4 py-3 font-medium">出生时间</th>
                   <th className="px-4 py-3 font-medium">去世时间</th>
                   <th className="px-4 py-3 font-medium">父系代际</th>
+                  <th className="px-4 py-3 font-medium">排行</th>
                   <th className="px-4 py-3 font-medium">状态</th>
                   <th className="px-4 py-3 font-medium">备注</th>
                   <th className="px-4 py-3 font-medium">操作</th>
@@ -605,7 +615,7 @@ export function MemberManagement({ initialMembers, role }: Props) {
               <tbody className="divide-y divide-[color:var(--border)]">
                 {visibleMembers.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-5 py-10 text-center text-[color:var(--muted)]">
+                    <td colSpan={9} className="px-5 py-10 text-center text-[color:var(--muted)]">
                       没有匹配成员。
                     </td>
                   </tr>
@@ -623,6 +633,7 @@ export function MemberManagement({ initialMembers, role }: Props) {
                           : "-"}
                       </td>
                       <td className="px-4 py-3 text-[color:var(--muted)]">{member.paternalGeneration ?? "未填写"}</td>
+                      <td className="px-4 py-3 text-[color:var(--muted)]">{member.birthOrder != null ? `第${member.birthOrder}` : "未填写"}</td>
                       <td className="px-4 py-3 text-[color:var(--muted)]">{aliveStatusLabel(member.aliveStatus)}</td>
                       <td className="max-w-[240px] truncate px-4 py-3 text-[color:var(--muted)]">
                         {member.remark ?? "-"}

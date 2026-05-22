@@ -16,6 +16,7 @@ export type MemberFormState = {
   address: string;
   aliveStatus: "ALIVE" | "DECEASED" | "UNKNOWN";
   paternalGeneration: string;
+  birthOrder: string;
 };
 
 export type ExistingImageItem = {
@@ -218,6 +219,19 @@ export function MemberFormModal({
               value={formState.paternalGeneration}
               onChange={(event) => onFormStateChange({ ...formState, paternalGeneration: event.target.value })}
               placeholder="例如 3"
+              className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-4 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
+            />
+          </label>
+
+          <label className="block text-sm text-[color:var(--muted)]">
+            兄弟姐妹排行
+            <input
+              type="number"
+              min={1}
+              max={99}
+              value={formState.birthOrder}
+              onChange={(event) => onFormStateChange({ ...formState, birthOrder: event.target.value })}
+              placeholder="例如 1 表示老大"
               className="mt-2 w-full rounded-2xl border border-[color:var(--border)] px-4 py-3 text-sm outline-none focus:border-[color:var(--accent)]"
             />
           </label>

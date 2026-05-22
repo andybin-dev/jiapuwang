@@ -127,6 +127,37 @@ const optionalGenerationSchema = z
     message: "父系代际应为 0-99 的整数",
   });
 
+const optionalBirthOrderSchema = z
+  .union([z.number().int().min(1).max(99), z.string().trim(), z.null()])
+  .transform((value) => {
+    if (value === null) {
+      return null;
+    }
+
+    if (typeof value === "number") {
+      return value;
+    }
+
+    if (value.length === 0) {
+      return null;
+    }
+
+    const parsed = Number(value);
+
+    if (Number.isNaN(parsed)) {
+      return Number.NaN;
+    }
+
+    if (parsed <= 0) {
+      return null;
+    }
+
+    return parsed;
+  })
+  .refine((value) => value === null || (Number.isInteger(value) && value >= 1 && value <= 99), {
+    message: "排行应为 1-99 的整数",
+  });
+
 const memberBaseSchema = z.object({
   fullName: z.string().trim().min(1, "姓名不能为空").max(40, "姓名长度不能超过 40 个字符"),
   gender: z.enum(["MALE", "FEMALE", "UNKNOWN"]).default("UNKNOWN"),
@@ -138,6 +169,7 @@ const memberBaseSchema = z.object({
   address: optionalAddressSchema.default(null),
   aliveStatus: z.enum(["ALIVE", "DECEASED", "UNKNOWN"]).default("UNKNOWN"),
   paternalGeneration: optionalGenerationSchema.default(null),
+  birthOrder: optionalBirthOrderSchema.default(null),
 });
 
 export const createMemberSchema = memberBaseSchema.superRefine((value, context) => {
@@ -171,7 +203,8 @@ export const updateMemberSchema = memberBaseSchema
       value.remark !== undefined ||
       value.address !== undefined ||
       value.aliveStatus !== undefined ||
-      value.paternalGeneration !== undefined,
+      value.paternalGeneration !== undefined ||
+      value.birthOrder !== undefined,
     {
       message: "至少提供一个可更新字段",
     }
