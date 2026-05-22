@@ -150,8 +150,8 @@ function buildG6TreeData(treeData: TreeApiResponse): {
       spouseNames: sNames,
       childrenCount: node.summary.childrenCount,
       aliveStatus: aliveStatusLabel(node.aliveStatus),
-      birth: node.birthYearMonth ?? "出生未知",
-      death: node.deathYearMonth ?? (node.aliveStatus === "ALIVE" ? "在世" : "逝世未知"),
+      birth: node.birthYearMonth ?? "",
+      death: node.aliveStatus === "ALIVE" ? "" : (node.deathYearMonth ?? ""),
     };
   }
 
@@ -223,6 +223,9 @@ function GenealogyTreeInner() {
   const treeSectionRef = useRef<HTMLElement | null>(null);
   const treeContainerRef = useRef<HTMLDivElement | null>(null);
   const graphRef = useRef<Graph | null>(null);
+  // Mirror selectedNodeId into a ref so the graph effect can read it without
+  // adding it as a dependency (which would trigger unwanted hot-updates on click).
+  const selectedNodeIdRef = useRef<string | null>(null);
 
   const [autoRootId, setAutoRootId] = useState<string | null>(null);
   const [selectedRootId, setSelectedRootId] = useState<string | null>(null);
@@ -233,6 +236,8 @@ function GenealogyTreeInner() {
   const [treeData, setTreeData] = useState<TreeApiResponse | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  // Keep the ref in sync so the graph effect can read selectedNodeId without depending on it
+  useEffect(() => { selectedNodeIdRef.current = selectedNodeId; }, [selectedNodeId]);
   const [showNodeDetail, setShowNodeDetail] = useState(false);
   const [panelMessage, setPanelMessage] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
@@ -430,10 +435,18 @@ function GenealogyTreeInner() {
       }
     }
 
-    // Hot update: if graph already exists, just swap data and re-render
+    // Hot update: if graph already exists, swap data, re-render, then re-focus on the active node
     if (graphRef.current) {
+      // Capture the currently-selected node via ref (avoids adding selectedNodeId as dep)
+      const focusNodeId = selectedNodeIdRef.current;
+
       graphRef.current.setData(graphData);
-      graphRef.current.render().catch(() => {
+      graphRef.current.render().then(() => {
+        // Re-center on the previously-selected node (if any) to restore context
+        if (focusNodeId && graphRef.current) {
+          graphRef.current.focusElement(focusNodeId, false);
+        }
+      }).catch(() => {
         setError("家谱树渲染失败。");
       });
       return;
@@ -601,7 +614,7 @@ function GenealogyTreeInner() {
 
     observer.observe(treeContainerRef.current);
     return () => observer.disconnect();
-  }, [loading]);
+  }, []);
 
   async function refreshSubtree() {
     setReloadToken((prev) => prev + 1);
@@ -964,10 +977,10 @@ function GenealogyTreeInner() {
               {isFullscreen ? "退出全屏" : "全屏查看"}
             </button>
           </div>
-          {loading ? (
-            <div className="flex h-full items-center justify-center text-sm text-[color:var(--muted)]">家谱树加载中...</div>
-          ) : (
-            <div ref={treeContainerRef} className="h-full w-full" style={{ touchAction: "none", overscrollBehavior: "none", userSelect: "none", WebkitUserSelect: "none" }} />
+          {/* Always render tree container to keep G6 canvas alive; overlay loading indicator */}
+          <div ref={treeContainerRef} className="h-full w-full" style={{ touchAction: "none", overscrollBehavior: "none", userSelect: "none", WebkitUserSelect: "none" }} />
+          {loading && (
+            <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/60 text-sm text-[color:var(--muted)]">家谱树加载中...</div>
           )}
         </div>
       </div>
